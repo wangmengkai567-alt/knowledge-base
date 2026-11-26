@@ -4,6 +4,7 @@ import { Delete, View, Download, Refresh, MoreFilled } from '@element-plus/icons
 import { formatDate, formatFileSize, paginateSlice } from '@/utils/format'
 import { STAGE_LABEL } from '@/types'
 import { usePointerGlow } from '@/hooks/usePointerGlow'
+import DocumentContentSearch from './DocumentContentSearch.vue'
 import type { DocItem } from '@/types'
 
 const props = defineProps<{ docs: DocItem[]; loading?: boolean; kbId: number }>()
@@ -145,7 +146,7 @@ function removeSelected() {
           <circle cx="11" cy="11" r="7" />
           <path d="M20 20l-3.2-3.2" stroke-linecap="round" />
         </svg>
-        <input v-model="keyword" placeholder="输入文件名、关键词或内容进行搜索…" />
+        <input v-model="keyword" aria-label="按文件名或类型筛选文档" placeholder="按文件名或类型筛选…" />
       </label>
       <select v-model="typeFilter" class="docs-select">
         <option value="all">全部类型</option>
@@ -165,13 +166,16 @@ function removeSelected() {
       <button v-if="selected.length" class="docs-ghost" type="button" @click="removeSelected">
         删除所选 ({{ selected.length }})
       </button>
+      <DocumentContentSearch :key="kbId" :kb-id="kbId" />
       <button class="docs-upload-btn" type="button" @click="emit('upload')">+ 上传文件</button>
     </div>
 
     <div v-if="loading && !docs.length" class="docs-skel">
       <div v-for="n in 4" :key="n" class="skeleton h-16 rounded-2xl" />
     </div>
-    <p v-else-if="!filtered.length" class="docs-empty">暂无文档，点击右上角上传文件</p>
+    <p v-else-if="!filtered.length" class="docs-empty">
+      {{ docs.length ? '没有符合筛选条件的文档' : '暂无文档，点击右上角上传文件' }}
+    </p>
     <div v-else class="docs-table" :class="{ 'is-busy': loading }">
       <div class="docs-tr docs-tr--head">
         <label class="docs-check"><input v-model="allChecked" type="checkbox" /></label>
