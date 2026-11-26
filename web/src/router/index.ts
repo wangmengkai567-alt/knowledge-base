@@ -32,7 +32,6 @@ const router = createRouter({
         },
         { path: 'history', name: 'history', component: () => import('@/views/History.vue') },
         { path: 'favorites', name: 'favorites', component: () => import('@/views/Favorites.vue') },
-        { path: 'settings', name: 'settings', component: () => import('@/views/Setting.vue') },
       ],
     },
     { path: '/:pathMatch(.*)*', redirect: '/home' },

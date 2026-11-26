@@ -2,7 +2,7 @@
 import { computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
-import { HomeFilled, Collection, Clock, Star, Setting } from '@element-plus/icons-vue'
+import { HomeFilled, Collection, Clock, Star } from '@element-plus/icons-vue'
 import { usePointerGlow } from '@/hooks/usePointerGlow'
 import BrandMark from '@/components/Common/BrandMark.vue'
 import type { Component } from 'vue'
@@ -26,7 +26,6 @@ const menus: MenuItem[] = [
   { path: '/knowledge', title: '知识库管理', icon: Collection },
   { path: '/history', title: '检索历史', icon: Clock },
   { path: '/favorites', title: '我的收藏', icon: Star },
-  { path: '/settings', title: '系统设置', icon: Setting },
 ]
 
 const collapsed = computed(() => ui.sidebarCollapsed && !ui.mobileSidebarOpen)

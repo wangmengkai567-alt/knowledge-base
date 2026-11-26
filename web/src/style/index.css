@@ -607,31 +607,6 @@ button.spotlight-card {
   transform: translateY(-1px);
 }
 
-.settings-rail button {
-  width: 100%;
-  text-align: left;
-  border: 0;
-  background: transparent;
-  border-radius: 10px;
-  padding: 9px 12px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
-}
-.settings-rail button:hover {
-  background: rgba(15, 23, 42, 0.04);
-  color: var(--color-text);
-}
-.settings-rail button.is-active {
-  background: rgba(99, 102, 241, 0.1);
-  color: var(--brand-700);
-  font-weight: 600;
-}
-
 .text-clamp-2 {
   display: -webkit-box;
   -webkit-line-clamp: 2;

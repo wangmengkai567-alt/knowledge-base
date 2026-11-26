@@ -56,7 +56,8 @@ npm run typecheck
 | `/knowledge/:kbId/documents/:docId` | 预览与分块 |
 | `/history` | 检索历史（浏览器本地） |
 | `/favorites` | 收藏（浏览器本地） |
-| `/settings` | 偏好写入 `localStorage`，不修改服务端模型 |
+
+问答模型、嵌入模型和分块参数由[服务端配置](../README.md#配置)管理。
 
 上传不支持 Word（.docx）。
 
