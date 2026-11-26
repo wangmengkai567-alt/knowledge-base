@@ -27,37 +27,54 @@ Copy-Item ai-service/.env.example ai-service/.env
 
 ## Docker 运行与显式迁移
 
-在项目根目录执行以下命令。需要已启动的 Docker Desktop（或 Docker Engine）及 Docker Compose；前端开发还需要 Node.js。先按上文创建并填写根目录 `.env`，至少设置 `POSTGRES_PASSWORD` 和所需模型密钥。以下命令只操作后端、PostgreSQL 和 Redis，不启动前端。
+使用 Docker Compose V2，在项目根目录执行命令。先按上文填写根目录 `.env`，包括 `POSTGRES_PASSWORD` 和所需模型密钥。Compose 的模型默认值与 `ai-service/.env.example` 一致，可通过根目录 `.env` 配置。Compose 提供前端、FastAPI、PostgreSQL 和 Redis。前端镜像构建时执行 `npm ci` 与 `npm run build`，运行时由 Nginx 提供页面并把同源 `/api` 转发给后端。流式问答事件收到后立即转发。
 
-### 启动服务
+### 首次启动
 
-首次启动时，先构建 AI 服务镜像并启动 PostgreSQL 和 Redis：
+先构建镜像并等待 PostgreSQL 和 Redis 健康：
 
 ```bash
-docker compose -f deployments/docker/docker-compose.yaml --env-file .env build ai-service
-docker compose -f deployments/docker/docker-compose.yaml --env-file .env up -d postgres redis
+docker compose -f deployments/docker/docker-compose.yaml --env-file .env build ai-service web
+docker compose -f deployments/docker/docker-compose.yaml --env-file .env up -d --wait postgres redis
 ```
 
-等待 PostgreSQL 和 Redis 就绪后，执行一次数据库迁移，再启动 AI 服务：
+执行一次迁移，成功后启动后端和前端。前端等待后端就绪：
 
 ```bash
 docker compose -f deployments/docker/docker-compose.yaml --env-file .env run --rm --no-deps ai-service uv run --no-sync python -m cmd.migrate
-docker compose -f deployments/docker/docker-compose.yaml --env-file .env up -d --no-deps ai-service
+docker compose -f deployments/docker/docker-compose.yaml --env-file .env up -d --wait ai-service web
 ```
 
-后续普通启动只需启动三个服务，无需重复构建和迁移：
+打开 [知识库前端](http://127.0.0.1:8085)。可在根目录 `.env` 用 `WEB_PORT` 切换宿主机端口，用 `WEB_BIND_HOST` 设置监听地址。默认是 `127.0.0.1:8085`。
+
+### 日常启动与升级
+
+完成首次迁移后，日常启动和构建使用：
 
 ```bash
-docker compose -f deployments/docker/docker-compose.yaml --env-file .env up -d postgres redis ai-service
+docker compose -f deployments/docker/docker-compose.yaml --env-file .env up -d --build --wait ai-service web
 ```
 
-依赖变化后需重新构建镜像。数据库结构更新时，先按 [备份与恢复说明](docs/preparation/preparation-report.md) 备份数据库和上传文件，再停止 AI 服务并执行迁移，迁移成功后重新启动。
+数据库结构更新时，先按[备份与恢复说明](docs/preparation/preparation-report.md)备份数据库和上传文件。构建新版镜像后停止前端和后端，等待 PostgreSQL 与 Redis 就绪，再从新版 AI 服务镜像执行迁移。迁移成功后启动服务：
+
+```bash
+docker compose -f deployments/docker/docker-compose.yaml --env-file .env build ai-service web
+docker compose -f deployments/docker/docker-compose.yaml --env-file .env stop web ai-service
+docker compose -f deployments/docker/docker-compose.yaml --env-file .env up -d --wait postgres redis
+docker compose -f deployments/docker/docker-compose.yaml --env-file .env run --rm --no-deps ai-service uv run --no-sync python -m cmd.migrate
+docker compose -f deployments/docker/docker-compose.yaml --env-file .env up -d --wait ai-service web
+```
 
 迁移幂等，不覆盖已有阶段错误或把旧解析标记复制为全部就绪。启动时核实真实向量并重建关键词索引，不自动重新嵌入。上传卷为 `docker_ai-uploads`，数据库卷为 `docker_ai-postgres-data`（默认 Compose 项目名 `docker`）。不要用 `down -v` 删除已有数据。
 
-- 后端接口文档：[localhost:8084/docs](http://localhost:8084/docs)
-- 进程健康：`/health/live`；数据库与 Redis 就绪：`/health/ready`；指标：`/metrics`
-- 启动日志应确认关键词索引重建；就绪接口不能代替逐文档入库状态核对。
+### 验证服务
+
+```bash
+docker compose -f deployments/docker/docker-compose.yaml --env-file .env ps web ai-service postgres redis
+curl -fsS http://127.0.0.1:8085/health/ready
+```
+
+`web` 的健康检查访问前端首页，后端的健康检查访问 `/health/ready`。从前端端口查询 `/health/ready` 可同时验证 API 代理与后端的数据库、Redis 就绪状态。可在后端容器日志中确认关键词索引重建，并逐文档核对入库状态。后端还提供 `/health/live`、`/metrics` 和[接口文档](http://localhost:8084/docs)。
 
 ## 本机后端与前端
 

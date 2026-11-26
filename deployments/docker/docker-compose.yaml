@@ -1,5 +1,5 @@
 # ──────────────────────────────────────────────
-# AI Service Docker Compose — 一键启动 Postgres / Redis / 后端
+# AI 知识库 Docker Compose — 前端、后端、PostgreSQL 和 Redis
 #
 # 使用：
 #   make docker-up          # 启动全部
@@ -22,23 +22,23 @@ services:
       - AI_REDIS__URL=redis://redis:6379/0
       - TAVILY_API_KEY=${TAVILY_API_KEY:-}
       - AI_LLM__API_KEY=${AI_LLM__API_KEY:-}
-      - AI_LLM__BASE_URL=${AI_LLM__BASE_URL:-https://open.bigmodel.cn/api/paas/v4}
-      - AI_LLM__PROVIDER=${AI_LLM__PROVIDER:-zhipu}
-      - AI_LLM__CHAT_MODEL=${AI_LLM__CHAT_MODEL:-glm-4-flash}
+      - AI_LLM__BASE_URL=${AI_LLM__BASE_URL:-https://maas.qianwenaiapi.com/compatible-mode/v1}
+      - AI_LLM__PROVIDER=${AI_LLM__PROVIDER:-openai}
+      - AI_LLM__CHAT_MODEL=${AI_LLM__CHAT_MODEL:-qwen3.8-flash}
       - AI_LLM__KEEP_ALIVE=${AI_LLM__KEEP_ALIVE:-5m}
-      - AI_EMBEDDING__PROVIDER=${AI_EMBEDDING__PROVIDER:-zhipu}
-      - AI_EMBEDDING__BASE_URL=${AI_EMBEDDING__BASE_URL:-${AI_LLM__BASE_URL:-https://open.bigmodel.cn/api/paas/v4}}
+      - AI_EMBEDDING__PROVIDER=${AI_EMBEDDING__PROVIDER:-openai}
+      - AI_EMBEDDING__BASE_URL=${AI_EMBEDDING__BASE_URL:-${AI_LLM__BASE_URL:-https://maas.qianwenaiapi.com/compatible-mode/v1}}
       # 优先使用独立的 Embedding Key；未提供时再回退到与 LLM 共用同一 Key。
       - AI_EMBEDDING__API_KEY=${AI_EMBEDDING__API_KEY:-${AI_LLM__API_KEY:-}}
       - AI_EMBEDDING__KEEP_ALIVE=${AI_EMBEDDING__KEEP_ALIVE:-5m}
-      - AI_EMBEDDING__MODEL=${AI_EMBEDDING__MODEL:-embedding-3}
+      - AI_EMBEDDING__MODEL=${AI_EMBEDDING__MODEL:-qwen3.7-text-embedding-flash}
       - AI_EMBEDDING__DIMENSION=${AI_EMBEDDING__DIMENSION:-1024}
       - AI_EMBEDDING__BATCH_SIZE=${AI_EMBEDDING__BATCH_SIZE:-32}
       - AI_EMBEDDING__MAX_CONCURRENCY=${AI_EMBEDDING__MAX_CONCURRENCY:-5}
-      - AI_RERANKER__PROVIDER=${AI_RERANKER__PROVIDER:-zhipu}
+      - AI_RERANKER__PROVIDER=${AI_RERANKER__PROVIDER:-qwen}
       - AI_RERANKER__API_KEY=${AI_RERANKER__API_KEY:-}
-      - AI_RERANKER__BASE_URL=${AI_RERANKER__BASE_URL:-https://open.bigmodel.cn/api/paas/v4}
-      - AI_RERANKER__MODEL=${AI_RERANKER__MODEL:-rerank}
+      - AI_RERANKER__BASE_URL=${AI_RERANKER__BASE_URL:-https://maas.qianwenaiapi.com/compatible-mode/v1}
+      - AI_RERANKER__MODEL=${AI_RERANKER__MODEL:-qwen3.7-text-rerank}
       - AI_SERVER__WORKERS=${AI_SERVER__WORKERS:-1}
       - AI_VECTOR_STORE__PROVIDER=pgvector
       - AI_SERVER__CORS_ORIGINS=${AI_SERVER__CORS_ORIGINS:-["http://localhost:5173"]}
@@ -53,10 +53,28 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8084/health/live"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8084/health/ready"]
       interval: 30s
       timeout: 5s
       start_period: 15s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - ai-network
+
+  # ── 前端静态站点及同源 API 代理 ──
+  web:
+    build:
+      context: ../../web
+    ports:
+      - "${WEB_BIND_HOST:-127.0.0.1}:${WEB_PORT:-8085}:80"
+    depends_on:
+      ai-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 15s
+      timeout: 5s
       retries: 3
     restart: unless-stopped
     networks:

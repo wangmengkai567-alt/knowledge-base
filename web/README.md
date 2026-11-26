@@ -1,13 +1,13 @@
 # AI 知识库 · 前端
 
-Vue 3 + TypeScript + Vite。Vite 把 `/api` 代理到 `ai-service`（默认 `:8084`）。
+Vue 3 + TypeScript + Vite。[Compose 启动与迁移说明](../README.md#docker-运行与显式迁移)提供前端镜像的启动步骤，默认前端地址为 `http://127.0.0.1:8085`。
 
 ## 快速开始
 
-先启动 [ai-service](../README.md)。
+本地开发时，先启动 [ai-service](../README.md)。
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
@@ -28,7 +28,7 @@ npm run typecheck
 | `VITE_API_TARGET` | Vite 代理目标 | `http://localhost:8084` |
 | `VITE_USE_MOCK` | `true` 时用本地假数据 | `false` |
 
-浏览器请求 `/api/...`，Vite 转发到 `VITE_API_TARGET`。
+开发模式下，Vite 将 `/api/...` 转发到 `VITE_API_TARGET`。Compose 镜像在构建时固定使用真实 API，Nginx 将同源 `/api/...` 转发到容器网络中的 `ai-service:8084`。
 
 ## 与后端的约定
 

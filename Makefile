@@ -20,8 +20,9 @@ lint:
 ## docker-up: 启动 Compose
 docker-up:
 	@echo "正在通过 Docker Compose 启动服务..."
-	@docker compose -f $(COMPOSE_FILE) $(COMPOSE_ENV) up -d --build
-	@echo "健康检查: http://localhost:8084/health/live"
+	@docker compose -f $(COMPOSE_FILE) $(COMPOSE_ENV) up -d --build --wait
+	@echo "前端监听地址"
+	@docker compose -f $(COMPOSE_FILE) $(COMPOSE_ENV) port web 80
 
 ## docker-down: 停止 Compose
 docker-down:
@@ -34,5 +35,5 @@ docker-logs:
 
 ## docker-rebuild: 重建并启动
 docker-rebuild:
-	@docker compose -f $(COMPOSE_FILE) $(COMPOSE_ENV) up -d --build --force-recreate
+	@docker compose -f $(COMPOSE_FILE) $(COMPOSE_ENV) up -d --build --force-recreate --wait
 	@echo "服务已重建。"
