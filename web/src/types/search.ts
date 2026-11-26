@@ -24,10 +24,15 @@ export interface SearchHit {
   updatedAt?: string
 }
 
-/** 检索筛选条件 */
-export interface SearchFilters {
-  /** 选中的知识库 ID，空表示全部 */
+/** 一次显式提交的问答及其检索权限 */
+export interface QuestionRequest {
+  query: string
   kbIds: number[]
+  allowWeb: boolean
+}
+
+/** 仅作用于检索结果列表 */
+export interface SearchFilters {
   /** 文件类型筛选 */
   fileTypes: string[]
   /** 时间范围：day / week / month / year / '' */

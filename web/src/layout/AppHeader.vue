@@ -40,7 +40,7 @@ function goHome() {
 
 function onHeaderSearch() {
   const q = headerQuery.value.trim()
-  if (q) router.push({ path: '/search', query: { q } })
+  if (q) router.push({ name: 'search', query: { q }, force: true })
 }
 
 function clearHeaderSearch() {
@@ -98,7 +98,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         <input
           ref="searchRef"
           v-model="headerQuery"
-          placeholder="搜索知识库、文档、问题…"
+          aria-label="输入问题，进入智能问答"
+          placeholder="输入问题，进入智能问答…"
           @keyup.enter="onHeaderSearch"
         />
         <button

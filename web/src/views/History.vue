@@ -104,7 +104,7 @@ function removeSelected() {
           <span class="tabular-nums text-ink-500">{{ item.resultCount }} 条结果</span>
           <span class="text-ink-400">{{ formatDate(item.timestamp, true) }}</span>
           <span class="hist-ops" @click.stop>
-            <button class="icon-btn !h-8 !w-8" type="button" title="再次搜索" @click="go(item.query)">
+            <button class="icon-btn !h-8 !w-8" type="button" title="编辑后提问" @click="go(item.query)">
               <el-icon><Right /></el-icon>
             </button>
             <button class="icon-btn !h-8 !w-8 !text-rose-500" type="button" title="删除" @click="history.remove(item.id)">

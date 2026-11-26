@@ -3,18 +3,21 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import HeroDecor from '@/components/Visual/HeroDecor.vue'
 import KnowledgeCard from '@/components/Knowledge/KnowledgeCard.vue'
+import SearchBox from '@/components/Search/SearchBox.vue'
 import { useKnowledgeStore } from '@/stores/knowledge'
 import { useUserStore } from '@/stores/user'
-import { usePagePointer, useMagnetic } from '@/hooks/useMouseMotion'
+import { usePagePointer } from '@/hooks/useMouseMotion'
+import { useQuestionHandoffStore } from '@/stores/questionHandoff'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import type { KnowledgeBase } from '@/types'
+import type { KnowledgeBase, QuestionRequest } from '@/types'
 
 const router = useRouter()
 const knowledge = useKnowledgeStore()
 const user = useUserStore()
 const { root, onMove } = usePagePointer()
-const mag = useMagnetic(0.16)
+const handoff = useQuestionHandoffStore()
 const heroQuery = ref('')
+const kbIds = ref<number[]>([])
 const allowWeb = ref(false)
 
 const hotSearches = ['微服务架构', 'OOM 排查', 'API 网关', '数据分析', '代码评审规范', 'RAG 检索']
@@ -26,13 +29,16 @@ onMounted(() => {
   if (knowledge.kbs.length === 0) knowledge.load()
 })
 
-function runSearch(q: string) {
-  const text = q.trim()
-  if (text) router.push({ path: '/search', query: { q: text }, state: { allowWeb: allowWeb.value } })
-}
-
-function onHeroSearch() {
-  runSearch(heroQuery.value)
+async function ask(question: QuestionRequest) {
+  if (handoff.pending) return
+  handoff.pending = question
+  try {
+    const failure = await router.push({ name: 'search', query: { q: question.query } })
+    if (failure || router.currentRoute.value.name !== 'search') handoff.take()
+  } catch (error) {
+    handoff.take()
+    throw error
+  }
 }
 
 function enter(kb: KnowledgeBase) {
@@ -73,26 +79,14 @@ function onEdit() {
       <p class="relative mt-2 max-w-xl text-[13px] leading-relaxed text-white/75">
         支持多种文档格式，快速构建专属知识库，让知识检索更简单。
       </p>
-      <div class="hero-search relative mt-5">
-        <input
-          v-model="heroQuery"
-          placeholder="输入关键词或自然语言问题，例如：“微服务架构的设计要点有哪些？”"
-          @keyup.enter="onHeroSearch"
-        />
-        <button
-          class="btn-shine"
-          type="button"
-          @click="onHeroSearch"
-          @pointermove="mag.onMove"
-          @pointerleave="mag.onLeave"
-        >
-          ✦ 开始搜索
-        </button>
-      </div>
-      <label class="relative mt-3 flex items-center gap-2 text-xs text-white/80">
-        <input v-model="allowWeb" type="checkbox" />
-        允许联网补充资料（仅外发必要关键词）
-      </label>
+      <SearchBox
+        v-model="heroQuery"
+        v-model:kb-ids="kbIds"
+        v-model:allow-web="allowWeb"
+        class="mt-5"
+        hero
+        @submit="ask"
+      />
       <div class="relative mt-3 flex flex-wrap items-center gap-2">
         <span class="text-[11px] text-white/60">热门搜索</span>
         <button
@@ -100,7 +94,7 @@ function onEdit() {
           :key="h"
           class="hero-chip"
           type="button"
-          @click="runSearch(h)"
+          @click="heroQuery = h"
         >
           {{ h }}
         </button>
