@@ -51,11 +51,14 @@ export function renderDoc(src: string): RenderResult {
   return { html: clean, toc }
 }
 
-/** 渲染单段 Markdown（用于"知识块信息"等小块预览），经 DOMPurify 清洗防 XSS。 */
+const excerptMd = new MarkdownIt({ ...md.options, breaks: true })
+
+// 引用预览展示图片替代文字，打开弹窗时无需加载文档中的外链图片。
+excerptMd.renderer.rules.image = (tokens, idx) => excerptMd.utils.escapeHtml(tokens[idx].content)
+
+/** 渲染引用片段中的 Markdown，并清洗生成的 HTML。 */
 export function renderMarkdown(src: string): string {
-  return DOMPurify.sanitize(_withNoReferrer(md.render(src || '')), {
-    ADD_ATTR: ['id', 'target', 'rel', 'referrerpolicy', 'loading'],
-  })
+  return DOMPurify.sanitize(excerptMd.render(src))
 }
 
 const answerMd = new MarkdownIt({ html: false, linkify: true })

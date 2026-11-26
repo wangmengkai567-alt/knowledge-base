@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import { Document, Refresh, ChatDotRound, CopyDocument } from '@element-plus/icons-vue'
 import { useKnowledgeStore } from '@/stores/knowledge'
-import { renderAnswer } from '@/utils/markdown'
+import { renderAnswer, renderMarkdown } from '@/utils/markdown'
 import { formatDate } from '@/utils/format'
 import { ElMessage } from 'element-plus'
 import type { RagSource, RunEvent, RunStatus, RunUsage, WebDirectoryEntry } from '@/types'
@@ -24,9 +23,11 @@ const props = defineProps<{
   usage: RunUsage | null
 }>()
 const emit = defineEmits<{ (e: 'regenerate'): void; (e: 'cancel'): void }>()
-const router = useRouter()
 const knowledge = useKnowledgeStore()
 const selected = ref<RagSource | null>(null)
+const previewSegments = computed(() => selected.value?.sourceType === 'knowledge_base'
+  ? selected.value.segments.map(segment => ({ ...segment, html: renderMarkdown(segment.content) }))
+  : [])
 watch(() => props.runId, () => { selected.value = null })
 const answerHtml = computed(() => renderAnswer(props.answer, props.runId, props.sources.map(s => s.citationId)))
 const answerTitle = computed(() => props.query.replace(/[？?]+$/g, '').trim() || '根据资料生成的回答')
@@ -88,11 +89,6 @@ function titleOf(source: RagSource) {
 function descriptionOf(source: RagSource) {
   if (source.sourceType === 'knowledge_base') return '来自' + (knowledge.getKbName(source.kbId) || '知识库')
   return source.sourceType === 'web_search_summary' ? '网页搜索摘要' : '网页正文'
-}
-function goSource(source: RagSource) {
-  if (source.sourceType !== 'knowledge_base') return
-  router.push({ path: '/knowledge/' + source.kbId + '/documents/' + source.documentId,
-    query: { chunkId: source.segments[0]?.chunk_id } })
 }
 function clickCitation(event: MouseEvent) {
   const link = (event.target as HTMLElement).closest<HTMLAnchorElement>('a[data-citation-id]')
@@ -176,11 +172,31 @@ async function copyAnswer() {
         <p class="mb-2 text-xs text-ink-500">{{ descriptionOf(selected) }}<span v-if="selected.truncated"> · 片段已截断</span></p>
         <template v-if="selected.sourceType === 'knowledge_base'">
           <p class="mb-2 text-xs text-ink-500">文档时间：{{ selected.documentUpdatedAt || '未提供' }}</p>
-          <div v-for="segment in selected.segments" :key="segment.chunk_id" class="mb-3">
-            <p class="text-xs text-ink-400">分块 {{ segment.position }} · 字符 {{ segment.start }}–{{ segment.end }}</p>
-            <pre class="max-h-64 overflow-auto whitespace-pre-wrap text-sm leading-relaxed">{{ segment.content }}</pre>
+          <div class="max-h-[55vh] space-y-3 overflow-y-auto">
+            <section
+              v-for="segment in previewSegments"
+              :key="`${segment.chunk_id}:${segment.start}:${segment.end}`"
+              class="min-w-0 rounded-lg border border-ink-100 p-3"
+            >
+              <div class="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <p class="text-xs text-ink-500">分块 {{ segment.position }} · 字符 {{ segment.start }}–{{ segment.end }}</p>
+                <RouterLink
+                  :to="{
+                    name: 'doc-detail',
+                    params: { kbId: selected.kbId, docId: selected.documentId },
+                    query: { chunkId: segment.chunk_id },
+                  }"
+                  class="text-sm font-medium text-brand-600 underline underline-offset-2"
+                  :aria-label="`在新标签页打开分块 ${segment.position} 的原文`"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  打开原文分块
+                </RouterLink>
+              </div>
+              <div class="markdown-body overflow-x-auto" v-html="segment.html" />
+            </section>
           </div>
-          <el-button link type="primary" @click="goSource(selected)">打开原文分块</el-button>
         </template>
         <template v-else>
           <p class="mb-2 text-xs text-ink-500">获取时间：{{ formatDate(selected.fetchedAt, true) }}</p>
