@@ -12,7 +12,14 @@ const stages: IngestionStage[] = ['parse', 'chunk', 'vector', 'keyword']
   <section class="liquid-card mb-5 rounded-2xl p-4">
     <div class="mb-3 flex items-center justify-between">
       <b>{{ doc.ingestionStatus === 'ready' ? '入库完成，可用于检索' : '入库尚未完成' }}</b>
-      <el-button v-if="doc.ingestionStatus !== 'ready'" :loading="busy" :disabled="doc.ingestionStatus === 'processing'" @click="emit('retry')">从失败阶段继续</el-button>
+      <el-button
+        v-if="doc.ingestionStatus !== 'ready'"
+        :loading="busy"
+        :disabled="doc.ingestionStatus === 'processing'"
+        @click="emit('retry')"
+      >
+        {{ doc.ingestionStatus === 'failed' ? '从失败阶段继续' : '继续入库' }}
+      </el-button>
     </div>
     <div class="grid gap-3 md:grid-cols-4">
       <div v-for="name in stages" :key="name" class="rounded-lg border border-ink-100 p-3">

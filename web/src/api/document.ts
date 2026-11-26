@@ -1,7 +1,7 @@
 import { get, post, del } from './request'
 import { fileExt, formatFileSize } from '@/utils/format'
 import { PARSE_STATUS_LABEL, EMBEDDING_STATUS_LABEL, INDEX_STATUS_LABEL, IndexStatus } from '@/types'
-import type { DocItem, DocDetail, Chunk, IngestionStage, StageState } from '@/types'
+import type { DocDetail, Chunk, IngestionStage, StageState } from '@/types'
 
 /** 去掉扩展名作为可读标题 */
 function stripExt(name: string): string {
@@ -83,7 +83,7 @@ export interface DocListParams {
 
 export const documentApi = {
   /** GET /api/v1/knowledge/bases/{kbId}/documents → { documents, total } */
-  list: (kbId: number, params: DocListParams = {}): Promise<DocItem[]> =>
+  list: (kbId: number, params: DocListParams = {}): Promise<DocDetail[]> =>
     get<{ documents: any[]; total: number }>(`/v1/knowledge/bases/${kbId}/documents`, params).then(
       (r) => r.documents.map(mapDoc),
     ),
@@ -117,14 +117,14 @@ export const documentApi = {
     options: {
       onProgress?: (percent: number) => void
     } = {},
-  ): Promise<DocItem> => {
+  ): Promise<DocDetail> => {
     const form = new FormData()
     form.append('file', file)
     return post<any>(`/v1/knowledge/bases/${kbId}/documents`, form, {
       timeout: 600000,
       onUploadProgress: (e) => {
         if (!options.onProgress || !e.total) return
-        options.onProgress(Math.min(100, Math.round((e.loaded / e.total) * 100)))
+        options.onProgress(e.loaded >= e.total ? 100 : Math.floor((e.loaded / e.total) * 100))
       },
     }).then(mapDoc)
   },

@@ -1,35 +1,81 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, computed } from 'vue'
+import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import type { UploadRequestOptions } from 'element-plus'
+import type { UploadInstance, UploadRequestOptions } from 'element-plus'
 import { documentApi } from '@/api/document'
 import { knowledgeApi } from '@/api/knowledge'
 import DocumentList from '@/components/Knowledge/DocumentList.vue'
-import type { DocItem, KnowledgeBase } from '@/types'
+import type { DocDetail, DocItem, KnowledgeBase } from '@/types'
 
 const props = defineProps<{ kbId: string }>()
 const router = useRouter()
 const kbId = computed(() => Number(props.kbId))
 
-const docs = ref<DocItem[]>([])
-const loading = ref(false)
-const uploadRef = ref<any>(null)
-const kb = ref<KnowledgeBase | null>(null)
-const uploadPercent = ref(0)
-const uploadPhase = ref<'idle' | 'uploading' | 'processing'>('idle')
+type UploadAttempt = {
+  kbId: number
+  name: string
+  size: number
+  priorDocIds: Set<number>
+}
 
+type UploadState =
+  | { phase: 'sending'; attempt: UploadAttempt; percent: number | null }
+  | { phase: 'waiting' | 'checking' | 'checked' | 'unverified'; attempt: UploadAttempt }
+  | { phase: 'saved'; attempt: UploadAttempt; docId: number }
+
+const docs = ref<DocDetail[]>([])
+const loading = ref(false)
+const uploadRef = ref<UploadInstance>()
+const kb = ref<KnowledgeBase | null>(null)
+const upload = shallowRef<UploadState | null>(null)
+const uploadBusy = computed(() => ['sending', 'waiting', 'checking'].includes(upload.value?.phase ?? ''))
+const uploadDocuments = computed(() => {
+  const state = upload.value
+  if (state?.phase === 'saved') return docs.value.filter(doc => doc.docId === state.docId)
+  if (state?.phase !== 'checked') return []
+
+  const { priorDocIds, name, size } = state.attempt
+  return docs.value.filter(doc =>
+    !priorDocIds.has(doc.docId) && doc.file?.originalName === name && doc.fileSize === size,
+  )
+})
+const ingestionLabel: Record<DocItem['ingestionStatus'], string> = {
+  pending: '待处理', processing: '入库中', failed: '入库失败', ready: '已入库',
+}
+
+const uploadMessage = computed(() => {
+  switch (upload.value?.phase) {
+    case 'sending': return '正在传输文件…'
+    case 'waiting': return '文件传输已完成，正在等待服务器返回入库结果…'
+    case 'checking': return '上传请求未正常完成，正在刷新列表确认文档状态…'
+    case 'unverified': return '列表刷新失败，暂时无法确认文件是否保存。请重新检查列表后再决定是否重传。'
+    case 'checked':
+      return uploadDocuments.value.length
+        ? '刷新后发现新出现的同名同大小文档。请打开详情核对状态，入库失败时可从失败阶段继续。'
+        : '刷新后暂未发现对应的新文档。可再次检查列表，确认没有记录后重新上传。'
+    case 'saved':
+      return '服务器已保存文件。请查看入库状态，入库失败时可从失败阶段继续。'
+    default: return ''
+  }
+})
+
+let active = true
+let listRequest = 0
+let loadRequest = 0
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 const POLL_MS = 2000
 const POLL_MAX = 15
 let pollCount = 0
 
 function triggerUpload() {
-  uploadRef.value?.$el?.querySelector('input')?.click()
+  if (!uploadBusy.value && !loading.value) uploadRef.value?.$el?.querySelector('input')?.click()
 }
 
-function needsPoll(list: DocItem[]): boolean {
-  return list.some(d => d.ingestionStatus === 'processing')
+async function refreshDocuments(target: number) {
+  const request = ++listRequest
+  const list = await documentApi.list(target)
+  if (active && target === kbId.value && request === listRequest) docs.value = list
 }
 
 function stopPoll() {
@@ -40,61 +86,95 @@ function stopPoll() {
 }
 
 function schedulePoll() {
-  if (pollTimer) {
-    clearTimeout(pollTimer)
-    pollTimer = null
-  }
-  if (!needsPoll(docs.value) || pollCount >= POLL_MAX) return
+  stopPoll()
+  if (!active || !docs.value.some(doc => doc.ingestionStatus === 'processing') || pollCount >= POLL_MAX) return
+  const target = kbId.value
   pollTimer = setTimeout(async () => {
+    pollTimer = null
     pollCount += 1
     try {
-      docs.value = await documentApi.list(kbId.value, {})
+      await refreshDocuments(target)
     } catch {
-      /* 轮询失败下一轮再试 */
+      /* 下一轮继续检查入库状态。 */
     }
-    schedulePoll()
+    if (target === kbId.value) schedulePoll()
   }, POLL_MS)
 }
 
 async function load() {
+  const target = kbId.value
+  const request = ++loadRequest
   loading.value = true
   try {
-    const [docList, kbInfo] = await Promise.all([
-      documentApi.list(kbId.value, {}),
-      knowledgeApi.detail(kbId.value),
-    ])
-    docs.value = docList
+    const [, kbInfo] = await Promise.all([refreshDocuments(target), knowledgeApi.detail(target)])
+    if (!active || request !== loadRequest) return
     kb.value = kbInfo
     pollCount = 0
     schedulePoll()
   } finally {
-    loading.value = false
+    if (request === loadRequest) loading.value = false
   }
 }
 
-function customUpload(req: UploadRequestOptions) {
-  return runUpload(req.file as File).then(
-    () => req.onSuccess?.({} as any),
-    (err) => req.onError?.(err),
-  )
+function isCurrentUpload(attempt: UploadAttempt) {
+  return active && upload.value?.attempt === attempt
+}
+
+async function checkUpload(attempt: UploadAttempt) {
+  upload.value = { phase: 'checking', attempt }
+  try {
+    await refreshDocuments(attempt.kbId)
+  } catch {
+    if (isCurrentUpload(attempt)) upload.value = { phase: 'unverified', attempt }
+    return
+  }
+  if (!isCurrentUpload(attempt)) return
+  upload.value = { phase: 'checked', attempt }
+  pollCount = 0
+  schedulePoll()
+}
+
+function customUpload({ file }: UploadRequestOptions) {
+  return runUpload(file)
 }
 
 async function runUpload(file: File) {
-  uploadPhase.value = 'uploading'
-  uploadPercent.value = 0
+  if (uploadBusy.value || loading.value) return
+  const attempt: UploadAttempt = {
+    kbId: kbId.value,
+    name: file.name,
+    size: file.size,
+    priorDocIds: new Set(docs.value.map(doc => doc.docId)),
+  }
+  upload.value = { phase: 'sending', attempt, percent: null }
+
+  let doc: DocDetail
   try {
-    const result = await documentApi.upload(kbId.value, file, {
-      onProgress: (p) => {
-        uploadPercent.value = p
+    doc = await documentApi.upload(attempt.kbId, file, {
+      onProgress(percent) {
+        if (!isCurrentUpload(attempt) || upload.value?.phase !== 'sending') return
+        upload.value = percent === 100
+          ? { phase: 'waiting', attempt }
+          : { phase: 'sending', attempt, percent }
       },
     })
-    uploadPhase.value = 'processing'
-    uploadPercent.value = 100
-    showResult(result)
+  } catch (error) {
+    if (isCurrentUpload(attempt)) await checkUpload(attempt)
+    throw error
+  }
+
+  if (!isCurrentUpload(attempt)) return
+  docs.value = [doc, ...docs.value.filter(item => item.docId !== doc.docId)]
+  if (doc.ingestionStatus === 'ready') {
+    ElMessage.success('入库完成')
+    upload.value = null
+  } else {
+    upload.value = { phase: 'saved', attempt, docId: doc.docId }
+  }
+  try {
     await load()
-  } finally {
-    uploadPhase.value = 'idle'
-    uploadPercent.value = 0
+  } catch {
+    /* 请求层提示刷新失败，上传结果已经由服务器确认。 */
   }
 }
 
@@ -167,8 +247,18 @@ async function download(doc: DocItem) {
   }
 }
 
-onMounted(load)
-onUnmounted(stopPoll)
+watch(kbId, () => {
+  stopPoll()
+  upload.value = null
+  docs.value = []
+  kb.value = null
+  void load().catch(() => { /* 请求层已提示加载错误。 */ })
+}, { immediate: true })
+
+onUnmounted(() => {
+  active = false
+  stopPoll()
+})
 </script>
 
 <template>
@@ -195,20 +285,42 @@ onUnmounted(stopPoll)
       </div>
     </header>
 
-    <div v-if="uploadPhase !== 'idle'" class="docs-upload">
-      <p>
-        {{ uploadPhase === 'uploading' ? '正在上传文件…' : '上传完成，正在解析入库…' }}
-      </p>
+    <div v-if="upload" class="docs-upload">
+      <p class="break-words font-medium">{{ upload.attempt.name }}</p>
+      <p role="status">{{ uploadMessage }}</p>
       <el-progress
-        :percentage="uploadPercent"
-        :status="uploadPhase === 'processing' ? 'success' : undefined"
-        :indeterminate="uploadPhase === 'processing'"
+        v-if="upload.phase === 'sending' || upload.phase === 'waiting'"
+        :percentage="upload.phase === 'sending' ? upload.percent ?? 0 : 100"
+        :show-text="upload.phase === 'sending' && upload.percent !== null"
+        :indeterminate="upload.phase !== 'sending' || upload.percent === null"
       />
+      <div v-if="!uploadBusy" class="flex flex-wrap gap-x-4 gap-y-2">
+        <el-button
+          v-for="doc in uploadDocuments"
+          :key="doc.docId"
+          class="!ml-0"
+          link
+          type="primary"
+          @click="view(doc)"
+        >
+          查看文档{{ uploadDocuments.length > 1 ? ' #' + doc.docId : '' }} · {{ ingestionLabel[doc.ingestionStatus] }}
+        </el-button>
+        <el-button
+          v-if="upload.phase === 'checked' || upload.phase === 'unverified'"
+          class="!ml-0"
+          link
+          type="primary"
+          @click="checkUpload(upload.attempt)"
+        >
+          重新检查列表
+        </el-button>
+      </div>
     </div>
 
     <DocumentList
       :docs="docs"
       :loading="loading"
+      :upload-busy="uploadBusy || loading"
       :kb-id="kbId"
       @view="view"
       @delete="remove"
@@ -256,6 +368,7 @@ onUnmounted(stopPoll)
       class="!hidden"
       :show-file-list="false"
       :http-request="customUpload"
+      :disabled="uploadBusy || loading"
       accept=".pdf,.md,.markdown,.txt"
     >
       <button />

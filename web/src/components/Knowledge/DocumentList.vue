@@ -7,7 +7,7 @@ import { usePointerGlow } from '@/hooks/usePointerGlow'
 import DocumentContentSearch from './DocumentContentSearch.vue'
 import type { DocItem } from '@/types'
 
-const props = defineProps<{ docs: DocItem[]; loading?: boolean; kbId: number }>()
+const props = defineProps<{ docs: DocItem[]; loading?: boolean; uploadBusy: boolean; kbId: number }>()
 const emit = defineEmits<{
   (e: 'view', doc: DocItem): void
   (e: 'delete', doc: DocItem): void
@@ -167,7 +167,7 @@ function removeSelected() {
         删除所选 ({{ selected.length }})
       </button>
       <DocumentContentSearch :key="kbId" :kb-id="kbId" />
-      <button class="docs-upload-btn" type="button" @click="emit('upload')">+ 上传文件</button>
+      <button class="docs-upload-btn disabled:cursor-not-allowed disabled:opacity-60" type="button" :disabled="uploadBusy" @click="emit('upload')">+ 上传文件</button>
     </div>
 
     <div v-if="loading && !docs.length" class="docs-skel">
@@ -235,7 +235,7 @@ function removeSelected() {
             </button>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item v-if="row.ingestionStatus !== 'ready'" command="retry" :icon="Refresh" :disabled="row.ingestionStatus === 'processing'">从失败阶段继续</el-dropdown-item>
+                <el-dropdown-item v-if="row.ingestionStatus !== 'ready'" command="retry" :icon="Refresh" :disabled="row.ingestionStatus === 'processing'">{{ row.ingestionStatus === 'failed' ? '从失败阶段继续' : '继续入库' }}</el-dropdown-item>
                 <el-dropdown-item command="reindex" :icon="Refresh" :disabled="row.ingestionStatus === 'processing'">重新解析</el-dropdown-item>
                 <el-dropdown-item command="delete" divided :icon="Delete">删除</el-dropdown-item>
               </el-dropdown-menu>
