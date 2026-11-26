@@ -113,9 +113,11 @@ export const searchApi = {
       signal,
     })
     if (res.status === 401) {
-      localStorage.removeItem('access_token')
-      localStorage.removeItem('refresh_token')
-      if (location.pathname !== '/login') location.href = '/login'
+      if (token && localStorage.getItem('access_token') === token) {
+        localStorage.removeItem('access_token')
+        localStorage.removeItem('refresh_token')
+        if (location.pathname !== '/login') location.href = '/login'
+      }
       throw new Error('Unauthorized')
     }
     if (!res.ok) {

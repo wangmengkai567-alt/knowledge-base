@@ -1,43 +1,23 @@
 import { defineStore } from 'pinia'
-import { ref, watch } from 'vue'
+import { useAccountItems } from '@/hooks/useAccountItems'
 import type { FavoriteItem } from '@/types'
 
-const KEY = 'ai_kb_favorites'
-
-function load(): FavoriteItem[] {
-  try {
-    return JSON.parse(localStorage.getItem(KEY) || '[]')
-  } catch {
-    return []
-  }
-}
-
 export const useFavoritesStore = defineStore('favorites', () => {
-  const items = ref<FavoriteItem[]>(load())
-
-  watch(
-    items,
-    (v) => localStorage.setItem(KEY, JSON.stringify(v)),
-    { deep: true },
-  )
+  const { items, update } = useAccountItems<FavoriteItem>('ai_kb_favorites')
 
   function has(chunkId: number): boolean {
-    return items.value.some((i) => i.chunkId === chunkId)
-  }
-
-  function add(item: Omit<FavoriteItem, 'savedAt'>) {
-    if (has(item.chunkId)) return
-    items.value.unshift({ ...item, savedAt: new Date().toISOString() })
+    return items.value.some(item => item.chunkId === chunkId)
   }
 
   function remove(chunkId: number) {
-    items.value = items.value.filter((i) => i.chunkId !== chunkId)
+    update(current => current.filter(item => item.chunkId !== chunkId))
   }
 
-  function toggle(item: Omit<FavoriteItem, 'savedAt'>) {
-    if (has(item.chunkId)) remove(item.chunkId)
-    else add(item)
+  function toggle({ kbId, docId, chunkId, docTitle }: Omit<FavoriteItem, 'savedAt'>) {
+    update(current => current.some(item => item.chunkId === chunkId)
+      ? current.filter(item => item.chunkId !== chunkId)
+      : [{ kbId, docId, chunkId, docTitle, savedAt: new Date().toISOString() }, ...current])
   }
 
-  return { items, has, add, remove, toggle }
+  return { items, has, remove, toggle }
 })

@@ -1,46 +1,30 @@
 import { defineStore } from 'pinia'
-import { ref, watch } from 'vue'
+import { useAccountItems } from '@/hooks/useAccountItems'
 import type { SearchHistoryItem } from '@/types'
 
-const KEY = 'ai_kb_search_history'
 const MAX = 30
 
-function load(): SearchHistoryItem[] {
-  try {
-    return JSON.parse(localStorage.getItem(KEY) || '[]')
-  } catch {
-    return []
-  }
-}
-
 export const useSearchHistoryStore = defineStore('history', () => {
-  const items = ref<SearchHistoryItem[]>(load())
-
-  watch(
-    items,
-    (v) => localStorage.setItem(KEY, JSON.stringify(v)),
-    { deep: true },
-  )
+  const { items, update } = useAccountItems<SearchHistoryItem>('ai_kb_search_history')
 
   function add(query: string, resultCount: number) {
-    const q = query.trim()
-    if (!q) return
-    items.value = items.value.filter((i) => i.query !== q)
-    items.value.unshift({
+    const text = query.trim()
+    if (!text) return
+    const entry = {
       id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-      query: q,
+      query: text,
       resultCount,
       timestamp: new Date().toISOString(),
-    })
-    if (items.value.length > MAX) items.value.length = MAX
+    }
+    update(current => [entry, ...current.filter(item => item.query !== text)].slice(0, MAX))
   }
 
   function remove(id: string) {
-    items.value = items.value.filter((i) => i.id !== id)
+    update(current => current.filter(item => item.id !== id))
   }
 
   function clear() {
-    items.value = []
+    update(() => [])
   }
 
   return { items, add, remove, clear }

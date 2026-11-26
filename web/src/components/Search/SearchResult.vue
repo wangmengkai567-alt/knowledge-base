@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { Star, Document, MoreFilled } from '@element-plus/icons-vue'
 import { useFavoritesStore } from '@/stores/favorites'
 import { useKnowledgeStore } from '@/stores/knowledge'
+import { useUserStore } from '@/stores/user'
 import { useHighlight } from '@/hooks/useHighlight'
 import { formatChunkSummary, formatDate } from '@/utils/format'
 import type { SearchHit } from '@/types'
@@ -14,6 +15,7 @@ const props = withDefaults(
 )
 const router = useRouter()
 const favorites = useFavoritesStore()
+const user = useUserStore()
 const knowledge = useKnowledgeStore()
 const { highlight: hl } = useHighlight()
 
@@ -36,11 +38,7 @@ function toggleFav(e: Event) {
     chunkId: props.hit.chunkId,
     docId: props.hit.docId,
     kbId: props.hit.kbId,
-    docName: props.hit.docName,
     docTitle: props.hit.docTitle,
-    content: props.hit.content,
-    score: props.hit.score,
-    keyword: props.query,
   })
 }
 
@@ -73,7 +71,14 @@ function onCommand(cmd: string) {
       <p class="doc-card__summary">{{ summary }}</p>
     </div>
     <div class="doc-card__actions" @click.stop>
-      <button class="icon-btn" :class="faved ? '!text-amber-500' : ''" type="button" :aria-label="faved ? '取消收藏' : '收藏'" @click="toggleFav">
+      <button
+        class="icon-btn"
+        :class="faved ? '!text-amber-500' : ''"
+        type="button"
+        :aria-label="faved ? '取消收藏' : '收藏'"
+        :disabled="user.accountId === null"
+        @click="toggleFav"
+      >
         <el-icon><Star /></el-icon>
       </button>
       <el-dropdown trigger="click" @command="onCommand">

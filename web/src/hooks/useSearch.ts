@@ -2,6 +2,7 @@ import { ref, shallowRef, reactive, watch, onUnmounted } from 'vue'
 import { searchApi } from '@/api/search'
 import { useKnowledgeStore } from '@/stores/knowledge'
 import { useSearchHistoryStore } from '@/stores/history'
+import { useUserStore } from '@/stores/user'
 import { usePagination } from './usePagination'
 import type { QuestionRequest, SearchHit, SearchFilters, SortOption, RagSource, RunEvent, RunStatus, RunUsage, WebDirectoryEntry } from '@/types'
 
@@ -9,6 +10,7 @@ import type { QuestionRequest, SearchHit, SearchFilters, SortOption, RagSource, 
 export function useSearch() {
   const knowledge = useKnowledgeStore()
   const history = useSearchHistoryStore()
+  const user = useUserStore()
   const loading = ref(false)
   const submitted = shallowRef<(QuestionRequest & { kbNames: string[] }) | null>(null)
   const rawHits = ref<SearchHit[]>([])
@@ -62,13 +64,15 @@ export function useSearch() {
     const text = question.query.trim()
     const kbIds = [...new Set(question.kbIds)].sort((a, b) => a - b)
     const { allowWeb } = question
-    if (!text || !kbIds.length) return
+    const sessionToken = user.token
+    if (!text || !kbIds.length || !user.isCurrentSession(sessionToken)) return
     const key = JSON.stringify([text, kbIds, allowWeb])
     if (loading.value && key === activeKey) return
     abort?.abort()
     const controller = new AbortController()
     abort = controller
     const signal = controller.signal
+    const isActive = () => !signal.aborted && abort === controller && user.isCurrentSession(sessionToken)
     activeKey = key
     submitted.value = { query: text, kbIds, allowWeb, kbNames: kbIds.map(knowledge.getKbName) }
     loading.value = true
@@ -87,8 +91,8 @@ export function useSearch() {
     recompute()
     try {
       await searchApi.ragSummaryStream(kbIds[0], text, 8, (message) => {
-        // 旧连接可能有排队中的回调，必须同时校验取消状态和控制器身份。
-        if (signal.aborted || abort !== controller) return
+        // 排队中的回调也必须属于当前请求和登录会话。
+        if (!isActive()) return
         if (message.type === 'event') {
           runId.value = message.runId
           events.value.push(message.event)
@@ -119,10 +123,10 @@ export function useSearch() {
           recompute()
         }
       }, signal, kbIds, allowWeb)
-      if (signal.aborted || abort !== controller) return
+      if (!isActive()) return
       history.add(text, rawHits.value.length)
     } catch (cause: unknown) {
-      if (signal.aborted || abort !== controller) return
+      if (!isActive()) return
       error.value = cause instanceof Error ? cause.message : '问答连接失败'
       answer.value = ''
       status.value = null

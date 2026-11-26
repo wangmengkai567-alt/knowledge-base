@@ -51,7 +51,7 @@ function clearHeaderSearch() {
 function onCommand(cmd: string) {
   if (cmd === 'logout') {
     user.logout()
-    router.push('/login')
+    window.location.replace('/login')
   } else if (cmd === 'settings') {
     router.push('/settings')
   } else if (cmd === 'favorites') {

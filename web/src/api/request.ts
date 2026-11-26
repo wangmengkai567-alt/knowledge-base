@@ -42,7 +42,8 @@ http.interceptors.response.use(
       notifyRateLimit()
       return Promise.reject(error)
     }
-    if (status === 401) {
+    const token = localStorage.getItem('access_token')
+    if (status === 401 && token && error.config?.headers?.get('Authorization') === `Bearer ${token}`) {
       localStorage.removeItem('access_token')
       localStorage.removeItem('refresh_token')
       if (location.pathname !== '/login') {

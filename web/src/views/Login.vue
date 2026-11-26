@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref, onMounted } from 'vue'
+import { reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Message, Lock, User, View, Hide } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
@@ -16,21 +16,16 @@ const mag = useMagnetic(0.18)
 
 const REMEMBER_KEY = 'ai_kb_remember_email'
 const form = reactive({
-  email: localStorage.getItem(REMEMBER_KEY) || 'admin@company.com',
-  password: 'Admin@1234',
+  email: localStorage.getItem(REMEMBER_KEY) ?? '',
+  password: '',
   remember: !!localStorage.getItem(REMEMBER_KEY),
 })
 const loading = ref(false)
 const showPwd = ref(false)
 const tab = ref<'account' | 'otp'>('account')
 
-onMounted(() => {
-  if (!localStorage.getItem(REMEMBER_KEY)) {
-    form.email = 'admin@company.com'
-  }
-})
-
 async function onSubmit() {
+  if (loading.value) return
   if (tab.value === 'otp') {
     ElMessage.info('验证码登录即将开放，请使用账号登录')
     return
@@ -143,7 +138,7 @@ function soon() {
         <template v-if="tab === 'account'">
           <label class="login-field">
             <el-icon><User /></el-icon>
-            <input v-model="form.email" type="text" placeholder="请输入邮箱 / 手机号" autocomplete="username" />
+            <input v-model="form.email" type="text" placeholder="请输入邮箱" autocomplete="username" />
           </label>
           <label class="login-field">
             <el-icon><Lock /></el-icon>
@@ -152,7 +147,6 @@ function soon() {
               :type="showPwd ? 'text' : 'password'"
               placeholder="请输入密码"
               autocomplete="current-password"
-              @keyup.enter="onSubmit"
             />
             <button
               class="login-eye"

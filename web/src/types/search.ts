@@ -146,11 +146,7 @@ export interface FavoriteItem {
   chunkId: number
   docId: number
   kbId: number
-  docName: string
   docTitle: string
-  content: string
-  score: number | null
-  keyword: string
   savedAt: string
 }
 

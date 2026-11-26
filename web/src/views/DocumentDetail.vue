@@ -135,7 +135,7 @@ onMounted(load)
             {{ selected.content }}
           </div>
         </template>
-        <p v-else class="py-10 text-center text-xs text-ink-300">{{ route.query.chunkId ? '原文分块已变化，请查看问答中的资料快照' : '选择左侧目录查看知识块' }}</p>
+        <p v-else class="py-10 text-center text-xs text-ink-300">{{ route.query.chunkId ? '原文分块已变化，可查看当前文档内容' : '选择左侧目录查看知识块' }}</p>
       </aside>
     </div>
   </div>
