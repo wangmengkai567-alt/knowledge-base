@@ -16,9 +16,10 @@ from __future__ import annotations
 import os
 from contextlib import aclosing, asynccontextmanager
 from typing import TYPE_CHECKING, AsyncGenerator
+from uuid import UUID  # noqa: TC003 - FastAPI 在运行时解析路径参数
 
 import structlog
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRouter
@@ -49,7 +50,7 @@ from api.openapi.schemas.knowledge_base import (
     KnowledgeBaseResponse,
     KnowledgeBaseUpdateRequest,
 )
-from api.openapi.schemas.rag import RAGQueryRequest, RAGQueryResponse
+from api.openapi.schemas.rag import RAGQueryRequest, RAGQueryResponse, SavedRAGRunResponse
 from api.openapi.schemas.retrieval import RetrievalRequest, RetrievalResponse
 from internal.biz.tool_types import ANSWER_CONTRACT_VERSION
 from internal.conf.config import ServerConfig, SessionConfig
@@ -269,6 +270,7 @@ class HTTPServer:
             app.include_router(self._retrieval_router())
         if self._rag_service is not None:
             app.include_router(self._rag_router())
+            app.include_router(self._answer_run_router())
 
         # ── 前端工作台静态文件 ──
         web_dir = os.path.normpath(
@@ -551,6 +553,18 @@ class HTTPServer:
                 knowledge_base_id=kb_id,
                 top_k=body.top_k,
             )
+
+        return router
+
+    def _answer_run_router(self) -> APIRouter:
+        router = APIRouter(prefix="/api/v1/rag/runs", tags=["RAG"])
+        rag_service = self._rag_service
+        assert rag_service is not None
+
+        @router.get("/{run_id}", response_model=SavedRAGRunResponse, summary="回看已完成的问答")
+        async def saved_run(run_id: UUID, request: Request, response: Response) -> SavedRAGRunResponse:
+            response.headers["Cache-Control"] = "no-store"
+            return await rag_service.get_saved_run(request.state.user_id, run_id)
 
         return router
 

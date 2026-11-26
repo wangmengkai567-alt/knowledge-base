@@ -21,6 +21,7 @@ const props = defineProps<{
   explorationStopReason: string
   events: RunEvent[]
   usage: RunUsage | null
+  readOnly?: boolean
 }>()
 const emit = defineEmits<{ (e: 'regenerate'): void; (e: 'cancel'): void }>()
 const knowledge = useKnowledgeStore()
@@ -119,7 +120,7 @@ async function copyAnswer() {
         <button class="icon-btn" type="button" :disabled="!answer" aria-label="复制回答" @click="copyAnswer">
           <el-icon><CopyDocument /></el-icon>
         </button>
-        <button class="icon-btn" type="button" :disabled="loading" aria-label="重新生成" @click="emit('regenerate')">
+        <button v-if="!readOnly" class="icon-btn" type="button" :disabled="loading" aria-label="重新生成" @click="emit('regenerate')">
           <el-icon><Refresh /></el-icon>
         </button>
         <time v-if="generatedLabel" class="qa-card__time">{{ generatedLabel }}</time>

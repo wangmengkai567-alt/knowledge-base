@@ -1,6 +1,6 @@
-import { post } from './request'
+import { get, post } from './request'
 import { fileExt } from '@/utils/format'
-import type { SearchHit, RagSource, RunEvent, RunResult, WebDirectoryEntry } from '@/types'
+import type { SearchHit, RagSource, RunEvent, RunResult, SavedRun, TokenCountingMetadata, WebDirectoryEntry } from '@/types'
 
 /** 去掉扩展名作为可读标题 */
 function stripExt(name: string): string {
@@ -30,6 +30,45 @@ function mapHit(r: any): SearchHit {
     content: r.content, position: r.position, fileType: fileExt(r.document_filename),
     score: r.score, scoreType: r.score_type, scoreMethod: r.score_method, scores: r.scores,
     keywords: [], updatedAt: r.document_updated_at || undefined,
+  }
+}
+
+function assertRunVersion(data: { version?: unknown; tool_contract_version?: unknown; answer_contract_version?: unknown }) {
+  if (data.version !== 6 || data.tool_contract_version !== 3 || data.answer_contract_version !== 4) {
+    throw new Error('问答协议已更新，请刷新页面')
+  }
+}
+
+function assertCounting(data: { counting?: TokenCountingMetadata }) {
+  if (data.counting?.measurement !== 'model_tokenizer_estimate' ||
+      data.counting.request_projection_version !== 1 || !data.counting.tokenizer_ref) {
+    throw new Error('问答计量信息不完整，请刷新页面')
+  }
+}
+
+function mapRunResult(data: any): RunResult {
+  return {
+    runId: data.run_id, counting: data.counting, answerContractVersion: data.answer_contract_version,
+    evidenceCatalog: data.evidence_catalog, status: data.status, stopReason: data.stop_reason,
+    explorationStopReason: data.exploration_stop_reason, errorCode: data.error_code,
+    answer: data.answer, model: data.model, usage: data.usage,
+    sources: data.sources.map(mapSource), webDirectory: data.web_directory, results: data.retrieval_results.map(mapHit),
+  }
+}
+
+interface SavedRunResponse {
+  query: string
+  knowledge_base_ids: number[]
+  allow_web: boolean
+  saved_at: string
+  result: {
+    version: number
+    tool_contract_version: number
+    answer_contract_version: number
+    run_id: string
+    status: string
+    events: RunEvent[]
+    counting: TokenCountingMetadata
   }
 }
 
@@ -82,6 +121,21 @@ export const searchApi = {
       total: res.total,
     })),
 
+  async savedRun(runId: string, signal: AbortSignal): Promise<SavedRun> {
+    const data = await get<SavedRunResponse>(`/v1/rag/runs/${encodeURIComponent(runId)}`, undefined, { signal })
+    assertRunVersion(data.result)
+    assertCounting(data.result)
+    if (data.result.run_id !== runId || data.result.status !== 'completed') {
+      throw new Error('原答案不可用')
+    }
+    return {
+      question: { query: data.query, kbIds: data.knowledge_base_ids, allowWeb: data.allow_web },
+      savedAt: data.saved_at,
+      result: mapRunResult(data.result),
+      events: data.result.events,
+    }
+  },
+
   /**
    * SSE 流式 RAG：POST /api/v1/knowledge/bases/{kbId}/rag/query/stream
    * EventSource 只支持 GET，因此用 fetch + ReadableStream 解析 data: 行。
@@ -94,7 +148,7 @@ export const searchApi = {
     signal?: AbortSignal,
     knowledgeBaseIds: number[] = [kbId],
     allowWeb = false,
-  ): Promise<void> => {
+  ): Promise<RunResult> => {
     const base = import.meta.env.VITE_API_BASE_URL || '/api'
     const token = localStorage.getItem('access_token')
     const res = await fetch(`${base}/v1/knowledge/bases/${kbId}/rag/query/stream`, {
@@ -133,15 +187,12 @@ export const searchApi = {
     // 独立校验协议版本、运行编号和事件顺序，避免将不同运行或缺失事件的结果拼接。
     let runId = ''
     let sequence = 0
-    let terminal = false
+    let result: RunResult | undefined
     await readSseStream(res, (data) => {
-      if (data.version !== 6 || data.tool_contract_version !== 3 || data.answer_contract_version !== 4) throw new Error('问答协议已更新，请刷新页面')
+      assertRunVersion(data)
       if (data.type === 'error') throw new Error(data.error)
-      if (data.counting?.measurement !== 'model_tokenizer_estimate' ||
-          data.counting.request_projection_version !== 1 || !data.counting.tokenizer_ref) {
-        throw new Error('问答计量信息不完整，请刷新页面')
-      }
-      if (terminal) throw new Error('收到终态之后的问答事件')
+      assertCounting(data)
+      if (result) throw new Error('收到终态之后的问答事件')
       if (!data.run_id || (runId && runId !== data.run_id)) throw new Error('问答运行编号不一致')
       runId = data.run_id
       if (data.type === 'event') {
@@ -153,14 +204,11 @@ export const searchApi = {
           sources: data.data.sources.map(mapSource), results: data.data.retrieval_results.map(mapHit),
         } : {}), ...(data.kind === 'web_directory_updated' ? { directory: data.data.directory } : {}) })
       } else if (data.type === 'result') {
-        terminal = true
-        onEvent({ type: 'result', result: {
-          runId, counting: data.counting, answerContractVersion: data.answer_contract_version, evidenceCatalog: data.evidence_catalog, status: data.status, stopReason: data.stop_reason, explorationStopReason: data.exploration_stop_reason, errorCode: data.error_code,
-          answer: data.answer, model: data.model, usage: data.usage,
-          sources: data.sources.map(mapSource), webDirectory: data.web_directory, results: data.retrieval_results.map(mapHit),
-        } })
+        result = mapRunResult(data)
+        onEvent({ type: 'result', result })
       } else throw new Error('未知的问答事件')
     })
-    if (!terminal) throw new Error('问答没有返回结束状态，请重新提问')
+    if (!result) throw new Error('问答没有返回结束状态，请重新提问')
+    return result
   },
 }

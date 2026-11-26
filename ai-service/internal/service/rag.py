@@ -17,15 +17,19 @@ from api.openapi.schemas.rag import (
     RAGQueryResponse,
     RAGSourceDTO,
     RAGWebSourceDTO,
+    SavedRAGRunResponse,
 )
 from internal.biz.materials import WebSource
 from internal.biz.rag import retrieval_results
 from internal.biz.tool_types import ANSWER_CONTRACT_VERSION
 from internal.service.retrieval import retrieval_dto
+from pkg.errors.base import APIError
+from pkg.errors.codes import ErrorCode
 from pkg.errors.diagnostics import unexpected_error_details
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
+    from uuid import UUID
 
     from internal.biz.answer_run import AnswerRun, RunEvent
     from internal.biz.materials import AnswerSource
@@ -162,6 +166,32 @@ class RAGService:
                     await asyncio.to_thread(
                         self._store.save, observed.scope.user_id, observed.run_id, snapshot
                     )
+
+    async def get_saved_run(self, user_id: int, run_id: UUID) -> SavedRAGRunResponse:
+        """返回该账号已完成的问答结果及当时的检索范围。"""
+        snapshot = await asyncio.to_thread(self._store.load, user_id, run_id)
+        result = snapshot.get("result", {}) if snapshot else {}
+        scope = snapshot.get("scope", {}) if snapshot else {}
+        if (
+            snapshot is None
+            or scope.get("user_id") != user_id
+            or result.get("run_id") != str(run_id)
+            or result.get("status") != "completed"
+            or result.get("version") != 6
+            or result.get("answer_contract_version") != ANSWER_CONTRACT_VERSION
+        ):
+            raise APIError(
+                code=ErrorCode.NOT_FOUND,
+                reason="ANSWER_RUN_NOT_FOUND",
+                message="原答案不可用或已超过七天保留期限",
+            )
+        return SavedRAGRunResponse(
+            query=snapshot["query"],
+            knowledge_base_ids=scope["knowledge_base_ids"],
+            allow_web=scope["allow_web"],
+            saved_at=snapshot["saved_at"],
+            result=RAGQueryResponse.model_validate(result),
+        )
 
     async def query(self, **kwargs) -> RAGQueryResponse:
         """执行问答并保存快照，返回完整响应；与流式接口共用同一业务执行入口。"""

@@ -141,6 +141,13 @@ export interface RunResult {
   usage: RunUsage
 }
 
+export interface SavedRun {
+  question: QuestionRequest
+  savedAt: string
+  result: RunResult
+  events: RunEvent[]
+}
+
 /** 收藏项 */
 export interface FavoriteItem {
   chunkId: number
@@ -156,4 +163,5 @@ export interface SearchHistoryItem {
   query: string
   resultCount: number
   timestamp: string
+  runId?: string
 }

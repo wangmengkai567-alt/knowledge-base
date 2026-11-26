@@ -1,10 +1,11 @@
 import { ref, shallowRef, reactive, watch, onUnmounted } from 'vue'
+import { isAxiosError } from 'axios'
 import { searchApi } from '@/api/search'
 import { useKnowledgeStore } from '@/stores/knowledge'
 import { useSearchHistoryStore } from '@/stores/history'
 import { useUserStore } from '@/stores/user'
 import { usePagination } from './usePagination'
-import type { QuestionRequest, SearchHit, SearchFilters, SortOption, RagSource, RunEvent, RunStatus, RunUsage, WebDirectoryEntry } from '@/types'
+import type { QuestionRequest, SearchHit, SearchFilters, SortOption, RagSource, RunEvent, RunResult, RunStatus, RunUsage, WebDirectoryEntry } from '@/types'
 
 /** 后端一次问答产生回答、检索列表与实际送模资料。本地筛选只影响列表。 */
 export function useSearch() {
@@ -12,6 +13,9 @@ export function useSearch() {
   const history = useSearchHistoryStore()
   const user = useUserStore()
   const loading = ref(false)
+  const restoring = ref(false)
+  const restoreError = ref('')
+  const viewingSaved = ref(false)
   const submitted = shallowRef<(QuestionRequest & { kbNames: string[] }) | null>(null)
   const rawHits = ref<SearchHit[]>([])
   const allHits = ref<SearchHit[]>([])
@@ -52,6 +56,70 @@ export function useSearch() {
     allHits.value = list
     reset()
   }
+  function clear() {
+    abort?.abort()
+    abort = null
+    activeKey = ''
+    loading.value = false
+    restoring.value = false
+    restoreError.value = ''
+    viewingSaved.value = false
+    submitted.value = null
+    error.value = ''
+    answer.value = ''
+    sources.value = []
+    webDirectory.value = []
+    rawHits.value = []
+    generatedAt.value = ''
+    runId.value = ''
+    status.value = null
+    stopReason.value = ''
+    explorationStopReason.value = ''
+    events.value = []
+    usage.value = null
+    recompute()
+  }
+
+  function showResult(result: RunResult) {
+    runId.value = result.runId
+    status.value = result.status
+    stopReason.value = result.stopReason
+    explorationStopReason.value = result.explorationStopReason
+    answer.value = result.answer
+    sources.value = result.sources
+    webDirectory.value = result.webDirectory
+    rawHits.value = result.results
+    usage.value = result.usage
+    recompute()
+  }
+
+  async function restore(id: string) {
+    clear()
+    const sessionToken = user.token
+    if (!user.isCurrentSession(sessionToken)) return
+    const controller = new AbortController()
+    abort = controller
+    restoring.value = true
+    const isActive = () => !controller.signal.aborted && abort === controller && user.isCurrentSession(sessionToken)
+    try {
+      const saved = await searchApi.savedRun(id, controller.signal)
+      if (!isActive()) return
+      const question = saved.question
+      submitted.value = { ...question, kbNames: question.kbIds.map(knowledge.getKbName) }
+      events.value = saved.events
+      generatedAt.value = saved.savedAt
+      viewingSaved.value = true
+      showResult(saved.result)
+      return question
+    } catch (cause) {
+      if (isActive()) restoreError.value = isAxiosError(cause) && cause.response?.status === 404
+        ? '原答案不可用或已超过七天保留期限。'
+        : '暂时无法读取原答案，请稍后重试。'
+    } finally {
+      if (abort === controller) restoring.value = false
+    }
+  }
+
   function cancel() {
     if (!loading.value || status.value !== 'running') return
     abort?.abort()
@@ -68,7 +136,7 @@ export function useSearch() {
     if (!text || !kbIds.length || !user.isCurrentSession(sessionToken)) return
     const key = JSON.stringify([text, kbIds, allowWeb])
     if (loading.value && key === activeKey) return
-    abort?.abort()
+    clear()
     const controller = new AbortController()
     abort = controller
     const signal = controller.signal
@@ -76,21 +144,9 @@ export function useSearch() {
     activeKey = key
     submitted.value = { query: text, kbIds, allowWeb, kbNames: kbIds.map(knowledge.getKbName) }
     loading.value = true
-    error.value = ''
-    answer.value = ''
-    sources.value = []
-    webDirectory.value = []
-    rawHits.value = []
-    generatedAt.value = ''
-    runId.value = ''
     status.value = 'running'
-    stopReason.value = ''
-    explorationStopReason.value = ''
-    events.value = []
-    usage.value = null
-    recompute()
     try {
-      await searchApi.ragSummaryStream(kbIds[0], text, 8, (message) => {
+      const result = await searchApi.ragSummaryStream(kbIds[0], text, 8, (message) => {
         // 排队中的回调也必须属于当前请求和登录会话。
         if (!isActive()) return
         if (message.type === 'event') {
@@ -109,22 +165,14 @@ export function useSearch() {
           }
         } else {
           // 过程事件只展示进度与资料，最终 result 到达后才更新完整答案与用量。
-          const result = message.result
-          runId.value = result.runId
-          status.value = result.status
-          stopReason.value = result.stopReason
-          explorationStopReason.value = result.explorationStopReason
-          answer.value = result.answer
-          sources.value = result.sources
-          webDirectory.value = result.webDirectory
-          rawHits.value = result.results
-          usage.value = result.usage
+          showResult(message.result)
           generatedAt.value = new Date().toISOString()
-          recompute()
         }
       }, signal, kbIds, allowWeb)
       if (!isActive()) return
-      history.add(text, rawHits.value.length)
+      const completedRunId = result.status === 'completed' ? result.runId : undefined
+      history.add(text, rawHits.value.length, completedRunId)
+      return completedRunId
     } catch (cause: unknown) {
       if (!isActive()) return
       error.value = cause instanceof Error ? cause.message : '问答连接失败'
@@ -139,6 +187,6 @@ export function useSearch() {
   }
   watch(() => [filters.fileTypes.join(','), filters.timeRange, sort.value], recompute)
   onUnmounted(() => abort?.abort())
-  return { loading, submitted, allHits, answer, sources, webDirectory, error, generatedAt,
-    runId, status, stopReason, explorationStopReason, events, usage, cancel, filters, sort, page, pageSize, run, setPage, changeSize }
+  return { loading, restoring, restoreError, viewingSaved, submitted, allHits, answer, sources, webDirectory, error, generatedAt,
+    runId, status, stopReason, explorationStopReason, events, usage, cancel, filters, sort, page, pageSize, run, restore, clear, setPage, changeSize }
 }

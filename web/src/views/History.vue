@@ -1,12 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { Delete, Search, Right } from '@element-plus/icons-vue'
+import { Delete, Search } from '@element-plus/icons-vue'
 import { formatDate } from '@/utils/format'
 import EmptyState from '@/components/Common/EmptyState.vue'
 import { useSearchHistoryStore } from '@/stores/history'
 
-const router = useRouter()
 const history = useSearchHistoryStore()
 const keyword = ref('')
 const typeFilter = ref<'all' | 'text' | 'doc'>('all')
@@ -34,10 +32,6 @@ const allChecked = computed({
   },
 })
 
-function go(q: string) {
-  router.push({ path: '/search', query: { q } })
-}
-
 function removeSelected() {
   selected.value.forEach((id) => history.remove(id))
   selected.value = []
@@ -49,7 +43,7 @@ function removeSelected() {
     <div class="hist-head">
       <div>
         <h2 class="page-title">检索历史</h2>
-        <p class="page-subtitle">查看与管理你的历史搜索记录</p>
+        <p class="page-subtitle">回看原答案或重新提问，已完成的答案保留七天</p>
       </div>
       <div class="hist-head__art" aria-hidden="true" />
     </div>
@@ -88,8 +82,8 @@ function removeSelected() {
           <span>搜索时间</span>
           <span>操作</span>
         </div>
-        <div v-for="item in filtered" :key="item.id" class="hist-tr" @click="go(item.query)">
-          <label class="hist-check" @click.stop>
+        <div v-for="item in filtered" :key="item.id" class="hist-tr">
+          <label class="hist-check">
             <input v-model="selected" type="checkbox" :value="item.id" />
           </label>
           <span class="hist-query">
@@ -103,11 +97,21 @@ function removeSelected() {
           </span>
           <span class="tabular-nums text-ink-500">{{ item.resultCount }} 条结果</span>
           <span class="text-ink-400">{{ formatDate(item.timestamp, true) }}</span>
-          <span class="hist-ops" @click.stop>
-            <button class="icon-btn !h-8 !w-8" type="button" title="编辑后提问" @click="go(item.query)">
-              <el-icon><Right /></el-icon>
-            </button>
-            <button class="icon-btn !h-8 !w-8 !text-rose-500" type="button" title="删除" @click="history.remove(item.id)">
+          <span class="hist-ops">
+            <RouterLink
+              v-if="item.runId"
+              :to="{ name: 'search', query: { runId: item.runId } }"
+              class="whitespace-nowrap text-xs text-brand-600 hover:underline"
+            >
+              回看答案
+            </RouterLink>
+            <RouterLink
+              :to="{ name: 'search', query: { q: item.query } }"
+              class="whitespace-nowrap text-xs text-brand-600 hover:underline"
+            >
+              重新提问
+            </RouterLink>
+            <button class="icon-btn !h-8 !w-8 shrink-0 !text-rose-500" type="button" title="删除" @click="history.remove(item.id)">
               <el-icon><Delete /></el-icon>
             </button>
           </span>

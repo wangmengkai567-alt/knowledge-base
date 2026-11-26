@@ -10,7 +10,7 @@ Python FastAPI + Vue 3 个人知识库。后端在一次有预算的运行中选
 - 每题最多 6 次模型调用、10 次工具调用、120 秒；单次输入保守估算上限 16000，单次输出 2048，累计扣减上限 64000。保守估算与模型返回 token 分开记录。
 - `completed`、`insufficient`、`tool_failed`、`model_failed`、`timeout`、`cancelled`、`budget_exhausted`、`repeated_call`、`invalid_answer` 是不同终态。资料不足允许说明缺失信息，不要求固定输出某句话。
 - 解析、分块、向量索引和关键词索引分别记录状态、错误和更新时间。只有当前配置所需步骤全部完成才是 `ready`；从失败阶段重试，关键词重试不重新嵌入。
-- 运行记录与实际资料保存在 `ai-service/data/answer-runs/user-*/`，本机保留七天，不支持断线重连或重启后续跑。页面取消会传到后端请求，但不能保证供应商停止计算或计费。
+- 运行记录与实际资料保存在 `ai-service/data/answer-runs/user-*/`，本机保留七天。账号可回看自己已完成的答案和引用，不支持断线重连或重启后续跑。页面取消会传到后端请求，但不能保证供应商停止计算或计费。
 
 ## 配置
 
@@ -97,6 +97,7 @@ npm run dev
 | POST | `/api/v1/knowledge/bases/{kb_id}/retrieve` | 独立检索，不是问答必经请求 |
 | POST | `/api/v1/knowledge/bases/{kb_id}/rag/query` | 同步问答 |
 | POST | `/api/v1/knowledge/bases/{kb_id}/rag/query/stream` | SSE 过程和最终结果，同一次执行 |
+| GET | `/api/v1/rag/runs/{run_id}` | 回看当前账号已完成且尚未过期的问答 |
 
 问答请求示例：
 

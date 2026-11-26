@@ -174,3 +174,12 @@ class RAGQueryResponse(BaseModel):
     estimated_input_tokens: int
     prompt_tokens: int
     completion_tokens: int
+
+class SavedRAGRunResponse(BaseModel):
+    """供运行所属账号回看时展示的问题、范围、时间和已发布结果。"""
+
+    query: str
+    knowledge_base_ids: list[int]
+    allow_web: bool
+    saved_at: str
+    result: RAGQueryResponse

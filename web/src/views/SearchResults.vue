@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ChatDotRound, FolderOpened, Grid, List } from '@element-plus/icons-vue'
 import { useSearch } from '@/hooks/useSearch'
 import { useKnowledgeStore } from '@/stores/knowledge'
@@ -13,14 +13,16 @@ import Pagination from '@/components/Common/Pagination.vue'
 import Loading from '@/components/Common/Loading.vue'
 import EmptyState from '@/components/Common/EmptyState.vue'
 import { paginateSlice } from '@/utils/format'
+import type { QuestionRequest } from '@/types'
 
 defineOptions({ name: 'SearchResults' })
 
 const route = useRoute()
+const router = useRouter()
 const knowledge = useKnowledgeStore()
 const handoff = useQuestionHandoffStore()
-const { loading, submitted, allHits, answer, sources, webDirectory, error, generatedAt, runId, status,
-  stopReason, explorationStopReason, events, usage, cancel, filters, sort, page, pageSize, run,
+const { loading, restoring, restoreError, viewingSaved, submitted, allHits, answer, sources, webDirectory, error, generatedAt, runId, status,
+  stopReason, explorationStopReason, events, usage, cancel, filters, sort, page, pageSize, run, restore, clear,
   setPage, changeSize } = useSearch()
 
 const draftQuery = ref('')
@@ -33,24 +35,46 @@ onMounted(() => {
   if (!knowledge.kbs.length) void knowledge.load()
 })
 
-watch(() => route.query, (params) => {
+async function ask(question: QuestionRequest) {
+  const currentQuery = route.query
+  const completedRunId = await run(question)
+  if (completedRunId && route.name === 'search' && route.query === currentQuery && runId.value === completedRunId) {
+    await router.replace({ name: 'search', query: { runId: completedRunId } })
+  }
+}
+
+watch(() => route.query, async (params) => {
   if (route.name !== 'search') return
   const query = typeof params.q === 'string' ? params.q.trim() : ''
+  const savedRunId = typeof params.runId === 'string' ? params.runId : ''
   const request = handoff.take()
 
+  if (savedRunId && runId.value === savedRunId && status.value === 'completed' && !loading.value) return
+
   draftQuery.value = query
+  draftKbIds.value = typeof params.kbIds === 'string' ? params.kbIds.split(',').map(Number) : []
+  draftAllowWeb.value = false
+
+  if (savedRunId) {
+    const question = await restore(savedRunId)
+    if (question && route.query === params && viewingSaved.value &&
+        draftQuery.value === query && !draftKbIds.value.length && !draftAllowWeb.value) {
+      draftQuery.value = question.query
+      draftKbIds.value = [...question.kbIds]
+    }
+    return
+  }
+
+  if (viewingSaved.value || restoring.value || restoreError.value) clear()
   if (request?.query === query) {
     draftKbIds.value = [...request.kbIds]
     draftAllowWeb.value = request.allowWeb
-    void run(request)
-  } else {
-    draftKbIds.value = typeof params.kbIds === 'string' ? params.kbIds.split(',').map(Number) : []
-    draftAllowWeb.value = false
+    void ask(request)
   }
 }, { immediate: true })
 
 function regenerate() {
-  if (submitted.value) void run(submitted.value)
+  if (submitted.value && !viewingSaved.value) void ask(submitted.value)
 }
 
 watch(docScope, () => setPage(1))
@@ -94,14 +118,19 @@ const emptyMessage = computed(() => {
       v-model="draftQuery"
       v-model:kb-ids="draftKbIds"
       v-model:allow-web="draftAllowWeb"
-      @submit="run"
+      :submit-label="viewingSaved ? '重新提问' : '提问'"
+      @submit="ask"
     />
 
+    <p v-if="restoring" class="mt-4 text-sm text-ink-500" role="status">正在读取原答案…</p>
+    <el-alert v-else-if="restoreError" class="mt-4" :title="restoreError" type="warning" :closable="false" />
+
     <div v-if="submitted" class="qa-page__stack mt-4">
+      <p v-if="viewingSaved" class="text-xs font-medium text-ink-500">历史回答</p>
       <dl class="flex flex-wrap gap-x-5 gap-y-1 rounded-xl border border-ink-100 bg-white/90 px-4 py-3 text-sm">
         <div class="min-w-0">
           <dt class="inline font-medium text-ink-700">本次检索范围</dt>
-          <dd class="ml-2 inline break-words text-ink-600">{{ submitted.kbNames.join('、') }}</dd>
+          <dd class="ml-2 inline break-words text-ink-600">{{ (viewingSaved ? submitted.kbIds.map(knowledge.getKbName) : submitted.kbNames).join('、') }}</dd>
         </div>
         <div>
           <dt class="inline font-medium text-ink-700">联网权限</dt>
@@ -122,6 +151,7 @@ const emptyMessage = computed(() => {
         :exploration-stop-reason="explorationStopReason"
         :events="events"
         :usage="usage"
+        :read-only="viewingSaved"
         @cancel="cancel"
         @regenerate="regenerate"
       />

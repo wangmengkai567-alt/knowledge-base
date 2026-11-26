@@ -50,11 +50,11 @@ npm run typecheck
 |------|------|
 | `/login` | 登录 / 去注册 |
 | `/home` | 提问入口 |
-| `/search` | 上方为根据资料生成的回答，下方为参考资料（可点进文档） |
+| `/search` | 问答和参考资料。已完成的回答可用 `runId` 重新打开 |
 | `/knowledge` | 知识库卡片；删除会级联后端文档 |
 | `/knowledge/:kbId/documents` | 上传（pdf/md/txt，含进度）、列表、重解析/失败阶段重试、轮询状态 |
 | `/knowledge/:kbId/documents/:docId` | 预览与分块 |
-| `/history` | 检索历史（浏览器本地） |
+| `/history` | 当前账号的本地历史，可回看七天内已完成的答案或编辑后重新提问 |
 | `/favorites` | 收藏（浏览器本地） |
 
 问答模型、嵌入模型和分块参数由[服务端配置](../README.md#配置)管理。

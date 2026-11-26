@@ -1371,13 +1371,12 @@ button.spotlight-card {
 }
 .hist-tr {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1.6fr) 110px 100px 160px 88px;
+  grid-template-columns: 36px minmax(0, 1.6fr) 110px 100px 160px 150px;
   gap: 8px;
   align-items: center;
   padding: 10px 12px;
   border-radius: 12px;
   font-size: 13px;
-  cursor: pointer;
   transition: background 160ms ease, transform 160ms ease;
 }
 .hist-tr--head {
@@ -1417,7 +1416,9 @@ button.spotlight-card {
 }
 .hist-ops {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 8px;
 }
 .hist-check {
   display: grid;
@@ -1436,8 +1437,9 @@ button.spotlight-card {
     flex-wrap: wrap;
   }
   .hist-tr {
-    grid-template-columns: 32px minmax(0, 1fr) 88px;
+    grid-template-columns: 32px minmax(0, 1fr) 150px;
   }
+  .hist-tr > :nth-child(3),
   .hist-tr > :nth-child(4),
   .hist-tr > :nth-child(5) {
     display: none;

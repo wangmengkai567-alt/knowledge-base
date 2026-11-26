@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from pathlib import Path
+    from uuid import UUID
 
 
 # 按用户保存问答执行快照，并清理超过保留时间的本地记录。
@@ -54,3 +55,18 @@ class LocalAnswerRunStore:
                 pending.replace(path)
             finally:
                 pending.unlink(missing_ok=True)
+
+    def load(self, user_id: int, run_id: UUID) -> dict | None:
+        """读取指定账号尚未到期的快照。"""
+        with self._lock:
+            folder = self.directory / f"user-{user_id}"
+            path = folder / f"run-{run_id}.json"
+            if folder.is_symlink() or path.is_symlink():
+                return None
+            try:
+                snapshot = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                return None
+            if datetime.fromisoformat(snapshot["expires_at"]) <= datetime.now(UTC):
+                return None
+            return snapshot

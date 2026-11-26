@@ -7,16 +7,17 @@ const MAX = 30
 export const useSearchHistoryStore = defineStore('history', () => {
   const { items, update } = useAccountItems<SearchHistoryItem>('ai_kb_search_history')
 
-  function add(query: string, resultCount: number) {
+  function add(query: string, resultCount: number, runId?: string) {
     const text = query.trim()
     if (!text) return
-    const entry = {
-      id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    const entry: SearchHistoryItem = {
+      id: runId ?? Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      runId,
       query: text,
       resultCount,
       timestamp: new Date().toISOString(),
     }
-    update(current => [entry, ...current.filter(item => item.query !== text)].slice(0, MAX))
+    update(current => [entry, ...current.filter(item => item.runId ? item.runId !== runId : item.query !== text)].slice(0, MAX))
   }
 
   function remove(id: string) {

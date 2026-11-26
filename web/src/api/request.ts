@@ -36,6 +36,7 @@ http.interceptors.response.use(
     return body
   },
   (error) => {
+    if (axios.isCancel(error)) return Promise.reject(error)
     const status = error?.response?.status
     // 限流（429）：交由 withRetry 退避后重试一次；此处给出节流提示，避免刷屏
     if (status === 429) {
@@ -98,8 +99,8 @@ async function withRetry<T>(fn: () => Promise<T>, attempt = 0): Promise<T> {
 type R<T> = Promise<T>
 
 /** GET：直接返回后端裸数据 */
-export function get<T>(url: string, params?: Record<string, any>): R<T> {
-  return withRetry(() => http.get(url, { params }).then((r: any) => r as T))
+export function get<T>(url: string, params?: Record<string, any>, config?: AxiosRequestConfig): R<T> {
+  return withRetry(() => http.get(url, { ...config, params }).then((r: any) => r as T))
 }
 
 /** POST：直接返回后端裸数据；可传 timeout / onUploadProgress 等 axios 配置 */

@@ -5,7 +5,7 @@ import { useKnowledgeStore } from '@/stores/knowledge'
 import { useMagnetic } from '@/hooks/useMouseMotion'
 import type { QuestionRequest } from '@/types'
 
-defineProps<{ hero?: boolean }>()
+withDefaults(defineProps<{ hero?: boolean; submitLabel?: string }>(), { submitLabel: '提问' })
 
 const query = defineModel<string>({ required: true })
 const kbIds = defineModel<number[]>('kbIds', { required: true })
@@ -51,7 +51,7 @@ function submit() {
         @pointermove="hero && magnetic.onMove($event)"
         @pointerleave="hero && magnetic.onLeave($event)"
       >
-        提问
+        {{ submitLabel }}
       </button>
     </div>
     <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs" :class="hero ? 'text-white/90' : 'text-ink-700'">
