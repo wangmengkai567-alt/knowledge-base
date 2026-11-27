@@ -2,6 +2,7 @@
 import { onMounted } from 'vue'
 import AppHeader from './AppHeader.vue'
 import AppSidebar from './AppSidebar.vue'
+import ParticleField from '@/components/Visual/ParticleField.vue'
 import { useUserStore } from '@/stores/user'
 
 const user = useUserStore()
@@ -13,6 +14,7 @@ onMounted(() => {
 
 <template>
   <div class="app-shell">
+    <ParticleField />
     <AppHeader />
     <div class="app-shell__body">
       <AppSidebar />
@@ -29,10 +31,16 @@ onMounted(() => {
 
 <style scoped>
 .app-shell {
+  position: relative;
   display: flex;
   height: 100%;
   min-height: 100vh;
   flex-direction: column;
+  background: transparent;
+}
+.app-shell > :not(.particle-field) {
+  position: relative;
+  z-index: 1;
 }
 .app-shell__body {
   display: flex;

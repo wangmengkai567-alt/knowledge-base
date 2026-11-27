@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { onMounted, ref, computed, nextTick } from 'vue'
+import { onMounted, onBeforeUnmount, ref, computed, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import IngestionStatus from '@/components/Knowledge/IngestionStatus.vue'
 import type { IngestionStage } from '@/types'
 import { ArrowLeft, Collection } from '@element-plus/icons-vue'
+import { usePointerGlow } from '@/hooks/usePointerGlow'
 import { documentApi } from '@/api/document'
 import DocumentPreview from '@/components/Knowledge/DocumentPreview.vue'
 import { EMBEDDING_STATUS_LABEL } from '@/types'
@@ -16,6 +17,7 @@ const router = useRouter()
 const route = useRoute()
 const kbId = computed(() => Number(props.kbId))
 const docId = computed(() => Number(props.docId))
+const glow = usePointerGlow()
 
 const doc = ref<DocDetail | null>(null)
 const chunks = ref<Chunk[]>([])
@@ -44,6 +46,24 @@ const rendered = computed<{ html: string; toc: TocItem[] }>(() => {
 const mergedHtml = computed(() => rendered.value.html)
 const toc = computed(() => rendered.value.toc)
 
+const activeHeading = ref('')
+let tocObserver: IntersectionObserver | null = null
+
+function observeToc() {
+  tocObserver?.disconnect()
+  if (!('IntersectionObserver' in window) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  tocObserver = new IntersectionObserver((entries) => {
+    const visible = entries.filter(e => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)
+    if (visible[0]) activeHeading.value = visible[0].target.id
+  }, { rootMargin: '-12% 0px -72% 0px', threshold: 0 })
+  toc.value.forEach(h => {
+    const el = document.getElementById(h.id)
+    if (el) tocObserver?.observe(el)
+  })
+}
+watch(toc, () => nextTick(observeToc))
+onBeforeUnmount(() => tocObserver?.disconnect())
+
 function embedTag(status: number) {
   if (status === 1) return 'success'
   if (status === 2) return 'danger'
@@ -52,6 +72,7 @@ function embedTag(status: number) {
 
 // 点击目录：正文滚动到对应标题，右侧"知识块信息"同步定位到包含该标题的 chunk
 function selectHeading(item: TocItem) {
+  activeHeading.value = item.id
   nextTick(() => {
     document.getElementById(item.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   })
@@ -78,6 +99,8 @@ async function load() {
     }
   } finally {
     loading.value = false
+    await nextTick()
+    observeToc()
   }
 }
 
@@ -99,7 +122,7 @@ onMounted(load)
     <IngestionStatus v-if="doc" :doc="doc" :busy="retrying" @retry="retry" />
 
     <div class="grid grid-cols-1 gap-5 xl:grid-cols-[200px_minmax(0,1fr)_300px]">
-      <aside class="liquid-card rounded-2xl p-3">
+      <aside class="liquid-card glow-card rounded-2xl p-3" @pointermove="glow.onMove" @pointerleave="glow.onLeave">
         <p class="mb-2 px-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-400">
           文档目录 · {{ toc.length }}
         </p>
@@ -108,6 +131,7 @@ onMounted(load)
             v-for="h in toc"
             :key="h.id"
             class="toc-glass block w-full truncate rounded-lg px-2 py-1.5 text-left text-[12px] text-ink-700"
+            :class="{ 'is-active': activeHeading === h.id }"
             :style="{ paddingLeft: 0.5 + (h.level - 1) * 0.75 + 'rem' }"
             @click="selectHeading(h)"
           >
@@ -117,15 +141,24 @@ onMounted(load)
         <p v-else class="px-1 py-4 text-center text-xs text-ink-300">该文档无标题，暂无法生成目录</p>
       </aside>
 
-      <DocumentPreview :doc="doc" :loading="loading" :html="mergedHtml" />
+      <div class="doc-preview-wrap">
+        <DocumentPreview :doc="doc" :loading="loading" :html="mergedHtml" />
+      </div>
 
-      <aside id="source-chunk" class="liquid-card rounded-2xl p-4">
+      <aside id="source-chunk" class="liquid-card glow-card rounded-2xl p-4" @pointermove="glow.onMove" @pointerleave="glow.onLeave">
         <template v-if="selected">
           <div class="mb-3 flex items-center">
             <p class="text-sm font-semibold tracking-tight text-ink-800">知识块信息</p>
           </div>
           <div class="mb-3 flex items-center justify-between text-xs">
-            <span class="text-ink-400">Embedding 状态</span>
+            <span class="flex items-center gap-2 text-ink-400">
+              <i
+                class="pipeline__dot"
+                :style="{ color: selected.embeddingStatus === 1 ? '#10b981' : selected.embeddingStatus === 2 ? '#fb7185' : '#00c8ff' }"
+                :class="{ 'animate-pulse': selected.embeddingStatus === 0 }"
+              />
+              Embedding 状态
+            </span>
             <el-tag size="small" :type="embedTag(selected.embeddingStatus)" effect="light">
               {{ EMBEDDING_STATUS_LABEL[selected.embeddingStatus] }}
             </el-tag>
@@ -140,3 +173,33 @@ onMounted(load)
     </div>
   </div>
 </template>
+
+<style scoped>
+.doc-preview-wrap {
+  min-width: 0;
+  animation: content-in 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes content-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.doc-preview-wrap :deep(.markdown-body h1),
+.doc-preview-wrap :deep(.markdown-body h2) {
+  text-shadow: 0 0 20px rgba(102, 85, 255, 0.18);
+}
+.doc-preview-wrap :deep(.markdown-body p) {
+  animation: text-fade 420ms ease both;
+}
+@keyframes text-fade {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+.doc-preview-wrap :deep(.el-descriptions) {
+  border-color: rgba(128, 158, 255, 0.18) !important;
+}
+.doc-preview-wrap :deep(.el-descriptions__label),
+.doc-preview-wrap :deep(.el-descriptions__content) {
+  background: rgba(9, 19, 48, 0.4) !important;
+  color: #b9c6e8 !important;
+}
+</style>

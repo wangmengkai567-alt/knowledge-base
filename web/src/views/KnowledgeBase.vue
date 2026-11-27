@@ -6,8 +6,11 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useKnowledgeStore } from '@/stores/knowledge'
 import KnowledgeCard from '@/components/Knowledge/KnowledgeCard.vue'
 import PageHeader from '@/components/Common/PageHeader.vue'
+import HoloDocument from '@/components/Visual/HoloDocument.vue'
+import { usePointerGlow } from '@/hooks/usePointerGlow'
 import type { KnowledgeBase, KnowledgeBasePayload } from '@/types'
 
+const { onMove, onLeave } = usePointerGlow()
 const router = useRouter()
 const knowledge = useKnowledgeStore()
 
@@ -102,6 +105,15 @@ knowledge.load()
       <el-button type="primary" :icon="Plus" @click="openCreate">新建知识库</el-button>
     </PageHeader>
 
+    <div class="kb-deco glow-card" @pointermove="onMove" @pointerleave="onLeave">
+      <div class="kb-deco__copy">
+        <p class="kb-deco__eyebrow">KNOWLEDGE SPACE</p>
+        <h3>让每一份知识，都成为可检索的星光</h3>
+        <p>上传文档、构建索引，用自然语言与你的知识库对话。</p>
+      </div>
+      <HoloDocument compact />
+    </div>
+
     <div
       v-loading="knowledge.loading"
       class="stagger-in grid min-h-[160px] grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
@@ -119,10 +131,10 @@ knowledge.load()
 
       <button
         type="button"
-        class="group flex min-h-[220px] flex-col items-center justify-center rounded-2xl border-2 border-dashed border-ink-200/80 bg-white/40 p-5 text-ink-400 transition hover:border-brand-400 hover:bg-white/70 hover:text-brand-600"
+        class="glow-card group flex min-h-[220px] flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[var(--line-strong)] bg-[rgba(14,28,68,0.42)] p-5 text-[var(--text-3)] transition hover:border-brand-400 hover:bg-[rgba(102,85,255,0.12)] hover:text-brand-300"
         @click="openCreate"
       >
-        <span class="flex h-11 w-11 items-center justify-center rounded-xl bg-white shadow-sm ring-1 ring-ink-100 transition group-hover:scale-105">
+        <span class="flex h-11 w-11 items-center justify-center rounded-xl bg-[rgba(102,85,255,0.18)] shadow-[0_0_20px_rgba(102,85,255,0.25)] ring-1 ring-[var(--line)] transition group-hover:scale-105">
           <el-icon :size="22"><Plus /></el-icon>
         </span>
         <span class="mt-3 text-sm font-medium">添加知识库</span>
@@ -163,3 +175,60 @@ knowledge.load()
     </el-dialog>
   </div>
 </template>
+
+<style scoped>
+.kb-deco {
+  --mx: 70%;
+  --my: 40%;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 150px;
+  margin-bottom: 18px;
+  padding: 18px 26px;
+  overflow: hidden;
+  border-radius: 20px;
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(ellipse 60% 140% at 88% 20%, rgba(0, 200, 255, 0.14), transparent 60%),
+    linear-gradient(120deg, rgba(22, 34, 88, 0.72), rgba(10, 20, 52, 0.58));
+  backdrop-filter: blur(16px);
+}
+.kb-deco::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(320px circle at var(--mx) var(--my), rgba(140, 130, 255, 0.16), transparent 66%);
+  opacity: 0;
+  transition: opacity 300ms ease;
+}
+.kb-deco:hover::before { opacity: 1; }
+.kb-deco__copy { position: relative; z-index: 1; min-width: 0; }
+.kb-deco__eyebrow {
+  margin: 0 0 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  color: #7ca8ff;
+}
+.kb-deco h3 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #f1f5ff;
+}
+.kb-deco__copy > p:last-child {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #94a3b8;
+}
+.kb-deco :deep(.holo-stage) { flex-shrink: 0; }
+@media (max-width: 900px) {
+  .kb-deco :deep(.holo-stage) { display: none; }
+  .kb-deco { min-height: 110px; }
+}
+</style>

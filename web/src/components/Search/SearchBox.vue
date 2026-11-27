@@ -33,7 +33,7 @@ function submit() {
 </script>
 
 <template>
-  <form :class="hero ? 'relative max-w-[760px]' : 'rounded-2xl border border-ink-100 bg-white/90 p-4'" @submit.prevent="submit">
+  <form :class="hero ? 'relative max-w-[760px]' : 'rounded-2xl border border-[var(--line)] bg-[rgba(14,28,68,0.58)] p-4 backdrop-blur-xl'" @submit.prevent="submit">
     <div :class="hero ? 'hero-search' : 'search-composer is-md'">
       <el-icon v-if="!hero" class="shrink-0 text-ink-400"><Search /></el-icon>
       <input
@@ -54,7 +54,7 @@ function submit() {
         {{ submitLabel }}
       </button>
     </div>
-    <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs" :class="hero ? 'text-white/90' : 'text-ink-700'">
+    <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs" :class="hero ? 'text-white/90' : 'text-ink-300'">
       <div class="flex min-w-0 max-w-full items-center gap-2">
         <span class="shrink-0">知识库</span>
         <el-select

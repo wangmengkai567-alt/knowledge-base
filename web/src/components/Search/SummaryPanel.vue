@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { Document, Refresh, ChatDotRound, CopyDocument } from '@element-plus/icons-vue'
 import { useKnowledgeStore } from '@/stores/knowledge'
+import { usePointerGlow } from '@/hooks/usePointerGlow'
 import { renderAnswer, renderMarkdown } from '@/utils/markdown'
 import { formatDate } from '@/utils/format'
 import { ElMessage } from 'element-plus'
@@ -25,6 +26,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ (e: 'regenerate'): void; (e: 'cancel'): void }>()
 const knowledge = useKnowledgeStore()
+const glow = usePointerGlow()
 const selected = ref<RagSource | null>(null)
 const previewSegments = computed(() => selected.value?.sourceType === 'knowledge_base'
   ? selected.value.segments.map(segment => ({ ...segment, html: renderMarkdown(segment.content) }))
@@ -68,8 +70,12 @@ const toolLabels: Record<string, string> = {
 }
 function eventLabel(event: RunEvent): string {
   if (event.kind === 'run_started') return '开始处理问题'
+  if (event.kind === 'budget_planned') return '已规划本次执行预算'
   if (event.kind === 'model_started') return event.data.final ? '正在整理最终回答' : '正在判断下一步'
+  if (event.kind === 'evidence_catalog_prepared') return '已整理证据目录'
+  if (event.kind === 'evidence_sources_verified') return '已核验证据来源'
   if (event.kind === 'tool_started') return toolLabels[String(event.data.tool)] || '正在读取资料'
+  if (event.kind === 'tool_rejected') return '已拒绝重复工具调用'
   if (event.kind === 'web_directory_updated') return '已更新可用网页目录'
   if (event.kind === 'tool_finished' && event.data.selection) return '已选定回答依据'
   if (event.kind === 'tool_finished') return event.data.status === 'empty' ? '本次查找未取得资料' :
@@ -83,6 +89,35 @@ function eventLabel(event: RunEvent): string {
   return ''
 }
 const steps = computed(() => props.events.filter(event => eventLabel(event)))
+
+/** 时间线状态完全由后端真实事件与终态推导，不生成任何虚拟步骤。
+ *  exploration_stopped / materials_rejected 只是取证过程中的正常停止信号，
+ *  运行仍可进入最终回答，不能无条件标成失败。 */
+const failedStatuses: RunStatus[] = [
+  'tool_failed', 'model_failed', 'internal_error', 'invalid_answer',
+  'timeout', 'cancelled', 'usage_unknown', 'budget_exhausted',
+]
+function eventFailed(event: RunEvent): boolean {
+  if (event.kind === 'tool_finished') {
+    return event.data.status === 'error' && Array.isArray(event.data.errors) && event.data.errors.length > 0
+  }
+  if (event.kind === 'tool_rejected') return true
+  if (event.kind === 'run_finished') return failedStatuses.includes(event.data.status as RunStatus)
+  return false
+}
+const agentSteps = computed(() => steps.value.map((event, i) => {
+  const isLast = i === steps.value.length - 1
+  const status = eventFailed(event)
+    || (!props.loading && isLast && props.status && failedStatuses.includes(props.status))
+    ? 'failed'
+    : (isLast && props.loading) ? 'current' : 'done'
+  return {
+    sequence: event.sequence,
+    time: (event.elapsed_ms / 1000).toFixed(1),
+    label: eventLabel(event),
+    status,
+  }
+}))
 const progressLabel = computed(() => steps.value.length ? eventLabel(steps.value[steps.value.length - 1]) : '正在连接')
 function titleOf(source: RagSource) {
   return source.sourceType === 'knowledge_base' ? source.documentFilename : source.title
@@ -105,7 +140,7 @@ async function copyAnswer() {
 </script>
 
 <template>
-  <section class="qa-card">
+  <section class="qa-card" @pointermove="glow.onMove" @pointerleave="glow.onLeave">
     <header class="qa-card__head">
       <span class="qa-card__mark"><el-icon><ChatDotRound /></el-icon></span>
       <div class="min-w-0 flex-1">
@@ -127,13 +162,32 @@ async function copyAnswer() {
       </div>
     </header>
     <div class="qa-card__body">
-      <details v-if="events.length" class="mb-3 text-xs text-ink-500">
-        <summary class="cursor-pointer">执行过程 · {{ steps.length }} 步</summary>
-        <ol class="mt-2 space-y-1" :aria-busy="loading">
-          <li v-for="step in steps" :key="step.sequence">{{ (step.elapsed_ms / 1000).toFixed(1) }} 秒 · {{ eventLabel(step) }}</li>
+      <section v-if="events.length" class="agent-panel" :class="{ 'is-complete': !loading && status === 'completed' }" :aria-busy="loading">
+        <div class="agent-panel__head">
+          <span class="agent-badge agent-badge--small">
+            <el-icon><ChatDotRound /></el-icon>
+            <i class="agent-badge__ring" />
+            <span class="ai-orbit" aria-hidden="true"><i /><i /><i /></span>
+          </span>
+          <div class="min-w-0">
+            <p class="agent-panel__title">Agent 执行轨迹 <span>{{ steps.length }} 步</span></p>
+            <p class="agent-panel__status">{{ loading ? progressLabel : statusLabel }}</p>
+          </div>
+          <span v-if="loading" class="status-dots"><i /><i /><i /></span>
+        </div>
+        <ol class="agent-timeline">
+          <li
+            v-for="step in agentSteps"
+            :key="step.sequence"
+            class="agent-step"
+            :class="{ 'is-current': step.status === 'current', 'is-done': step.status === 'done', 'is-failed': step.status === 'failed' }"
+          >
+            <span class="agent-step__time">{{ step.time }}s</span>
+            <span>{{ step.label }}</span>
+          </li>
         </ol>
-      </details>
-      <details v-if="webDirectory.length" class="mb-3 text-xs text-ink-500">
+      </section>
+      <details v-if="webDirectory.length" class="web-dir mb-3 text-xs text-ink-500">
         <summary class="cursor-pointer">发现的网页 · {{ webDirectory.length }} 个</summary>
         <p class="mt-2">网页目录供选择，实际回答依据见引用资料。</p>
         <ul class="mt-2 space-y-1">
@@ -213,35 +267,32 @@ async function copyAnswer() {
 <style scoped>
 .qa-card {
   overflow: hidden;
-  border: 1px solid rgba(226, 232, 240, 0.95);
   border-radius: 20px;
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.05);
 }
 .qa-card__head {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 18px 20px 0;
+  padding: 20px 22px 0;
 }
 .qa-card__mark {
-  display: flex;
-  height: 36px;
-  width: 36px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
   flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  border-radius: 12px;
-  color: #4f46e5;
-  background: #eef2ff;
-  font-size: 18px;
+  border-radius: 13px;
+  color: #fff;
+  background: linear-gradient(145deg, #8b7dff, #6655ff);
+  box-shadow: 0 10px 26px rgba(102, 85, 255, 0.38);
+  font-size: 19px;
 }
 .qa-card__title {
   margin: 0;
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: #0f172a;
+  color: #f1f5ff;
   line-height: 1.4;
 }
 .qa-card__status {
@@ -250,7 +301,7 @@ async function copyAnswer() {
   gap: 6px;
   margin-top: 4px;
   font-size: 12px;
-  color: #64748b;
+  color: #94a3b8;
 }
 .qa-card__tools {
   display: flex;
@@ -262,94 +313,149 @@ async function copyAnswer() {
 .qa-card__time {
   margin-left: 6px;
   font-size: 12px;
-  color: #94a3b8;
+  color: #6f80a8;
   white-space: nowrap;
 }
 .qa-card__body {
-  padding: 14px 20px 8px;
+  padding: 16px 22px 10px;
 }
 .qa-card__sources {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 8px 20px 18px;
+  padding: 10px 22px 20px;
+  border-top: 1px solid rgba(128, 158, 255, 0.12);
 }
 .qa-source {
   display: inline-flex;
-  max-width: 260px;
+  max-width: 280px;
   align-items: center;
   gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid #e2e8f0;
+  padding: 8px 12px;
+  border: 1px solid rgba(128, 158, 255, 0.18);
   border-radius: 12px;
-  background: #f8fafc;
+  background: rgba(120, 145, 255, 0.06);
+  color: #a99bff;
   text-align: left;
   cursor: pointer;
-  transition: border-color 160ms ease, background 160ms ease;
+  transition: all 220ms ease;
 }
 .qa-source:hover {
-  border-color: #c7d2fe;
-  background: #eef2ff;
+  border-color: rgba(150, 170, 255, 0.5);
+  background: rgba(102, 85, 255, 0.16);
+  box-shadow: 0 0 20px rgba(102, 85, 255, 0.2);
+  transform: translateY(-2px);
 }
-.qa-source span {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-}
+.qa-source span { display: flex; min-width: 0; flex-direction: column; }
 .qa-source b {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
   font-weight: 650;
-  color: #0f172a;
+  color: #dce5ff;
 }
-.qa-source small {
+.qa-source small { font-size: 11px; color: #7d8cad; }
+
+/* Agent 轨迹面板 */
+.agent-panel {
+  position: relative;
+  margin-bottom: 14px;
+  padding: 14px 16px 12px;
+  border: 1px solid rgba(128, 158, 255, 0.18);
+  border-radius: 16px;
+  background:
+    radial-gradient(ellipse 80% 100% at 0% 0%, rgba(102, 85, 255, 0.1), transparent 60%),
+    rgba(9, 19, 48, 0.5);
+}
+.agent-panel__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.agent-panel__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: #e6ecff;
+}
+.agent-panel__title span {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #7ca8ff;
+}
+.agent-panel__status {
+  margin: 2px 0 0;
   font-size: 11px;
   color: #94a3b8;
 }
+.agent-badge--small {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  font-size: 16px;
+}
+.agent-badge__ring {
+  position: absolute;
+  inset: -5px;
+  border-radius: 15px;
+  border: 1px solid rgba(0, 200, 255, 0.35);
+  animation: ring-spin 8s linear infinite;
+}
+@keyframes ring-spin {
+  to { transform: rotate(360deg); }
+}
+.agent-panel :deep(.status-dots) { margin-left: auto; }
+.web-dir :deep(summary) { color: #94a3b8; }
+.web-dir :deep(a) { color: #7ca8ff; }
+
 .rag-answer {
   font-size: 14px;
-  line-height: 1.75;
-  color: #334155;
+  line-height: 1.8;
+  color: #c3d0f2;
 }
-.rag-answer :deep(ul) {
-  list-style: disc;
-  padding-left: 1.25rem;
-  margin: 0.25rem 0;
-}
-.rag-answer :deep(ol) {
-  list-style: decimal;
-  padding-left: 1.25rem;
-  margin: 0.25rem 0;
-}
-.rag-answer :deep(li) {
-  margin: 0.2rem 0;
-}
-.rag-answer :deep(p) {
-  margin: 0.4rem 0;
-}
+.rag-answer :deep(ul) { list-style: disc; padding-left: 1.25rem; margin: 0.25rem 0; }
+.rag-answer :deep(ol) { list-style: decimal; padding-left: 1.25rem; margin: 0.25rem 0; }
+.rag-answer :deep(li) { margin: 0.2rem 0; }
+.rag-answer :deep(p) { margin: 0.5rem 0; }
 .rag-answer :deep(code) {
-  background: rgb(245 245 245);
-  border-radius: 4px;
-  padding: 0.05rem 0.3rem;
+  background: rgba(12, 24, 60, 0.8);
+  border: 1px solid rgba(128, 158, 255, 0.16);
+  border-radius: 5px;
+  padding: 0.05rem 0.35rem;
   font-size: 0.85em;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #9fe8ff;
 }
 .rag-answer :deep(strong) {
-  font-weight: 600;
-  color: rgb(31 41 55);
+  font-weight: 650;
+  color: #e6ecff;
+  background: linear-gradient(180deg, transparent 68%, rgba(102, 85, 255, 0.22) 68%);
 }
 .rag-answer :deep(a) {
-  color: rgb(79 70 229);
-  text-decoration: underline;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 2px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(102, 85, 255, 0.35);
+  background: rgba(102, 85, 255, 0.14);
+  color: #b9a6ff;
+  font-size: 0.9em;
+  font-weight: 600;
+  text-decoration: none;
+  transition: all 200ms ease;
+}
+.rag-answer :deep(a:hover) {
+  color: #fff;
+  background: rgba(102, 85, 255, 0.32);
+  box-shadow: 0 0 16px rgba(102, 85, 255, 0.3);
 }
 @media (max-width: 640px) {
-  .qa-card__time {
-    display: none;
-  }
+  .qa-card__time { display: none; }
 }
 </style>
-
-
-

@@ -50,10 +50,18 @@ const fileOptions = [
 
 <style scoped>
 .doc-filter {
-  min-height: 24px;
-  border: 1px solid #dcdfe6;
-  border-radius: 4px;
-  background: #fff;
-  padding: 2px 6px 2px 8px;
+  min-height: 26px;
+  border: 1px solid rgba(128, 158, 255, 0.2);
+  border-radius: 8px;
+  background: rgba(9, 19, 48, 0.7);
+  padding: 3px 8px;
+  color: #b9c6e8;
+  outline: none;
+  transition: border-color 200ms ease, box-shadow 200ms ease;
+}
+.doc-filter:hover,
+.doc-filter:focus {
+  border-color: rgba(150, 170, 255, 0.5);
+  box-shadow: 0 0 0 3px rgba(102, 85, 255, 0.12);
 }
 </style>

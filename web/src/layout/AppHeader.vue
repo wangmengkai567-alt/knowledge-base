@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { Search, Bell } from '@element-plus/icons-vue'
+import { Search, Bell, Sunny, Moon } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 import { useUiStore } from '@/stores/ui'
 import BrandMark from '@/components/Common/BrandMark.vue'
@@ -113,6 +113,15 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
     </div>
 
     <div class="app-topbar__right">
+      <button
+        class="icon-btn theme-toggle"
+        type="button"
+        :title="ui.theme === 'dark' ? '切换亮色主题' : '切换暗色主题'"
+        :aria-label="ui.theme === 'dark' ? '切换亮色主题' : '切换暗色主题'"
+        @click="ui.toggleTheme()"
+      >
+        <el-icon><Sunny v-if="ui.theme === 'dark'" /><Moon v-else /></el-icon>
+      </button>
       <el-popover placement="bottom-end" :width="240" trigger="click">
         <template #reference>
           <button class="icon-btn" type="button" title="通知">
@@ -144,15 +153,24 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   position: relative;
   z-index: 20;
   display: flex;
-  height: 60px;
+  height: 62px;
   flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 16px;
-  background: rgba(255, 255, 255, 0.78);
-  border-bottom: 1px solid rgba(226, 232, 240, 0.9);
-  backdrop-filter: blur(18px);
+  padding: 0 18px;
+  background: rgba(7, 16, 45, 0.72);
+  border-bottom: 1px solid rgba(130, 160, 255, 0.16);
+  backdrop-filter: blur(20px) saturate(150%);
+  box-shadow: 0 6px 30px rgba(2, 6, 24, 0.3);
+}
+.app-topbar::after {
+  content: '';
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(102, 85, 255, 0.6), rgba(0, 200, 255, 0.4), transparent);
+  opacity: 0.5;
 }
 .app-topbar__left,
 .app-topbar__right {
@@ -171,32 +189,23 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   background: transparent;
   cursor: pointer;
   text-align: left;
-  transition: background 160ms ease;
+  transition: background 200ms ease;
 }
-.app-topbar__brand:hover {
-  background: rgba(99, 102, 241, 0.08);
-}
-.app-topbar__brand-text {
-  display: flex;
-  flex-direction: column;
-}
+.app-topbar__brand:hover { background: rgba(102, 85, 255, 0.14); }
+.app-topbar__brand-text { display: flex; flex-direction: column; }
 .app-topbar__brand-text b {
   font-size: 14px;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: #0f172a;
+  color: #f1f5ff;
   line-height: 1.2;
 }
 .app-topbar__brand-text small {
   font-size: 11px;
-  color: #94a3b8;
+  color: #7d8cad;
   line-height: 1.2;
 }
-.app-topbar__search {
-  display: none;
-  width: min(560px, calc(100% - 420px));
-  max-width: 560px;
-}
+.app-topbar__search { display: none; width: min(560px, calc(100% - 420px)); max-width: 560px; }
 .app-topbar__user {
   display: flex;
   cursor: pointer;
@@ -205,10 +214,12 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   border-radius: 999px;
   padding: 4px 10px 4px 4px;
   outline: none;
-  transition: background 160ms ease;
+  border: 1px solid transparent;
+  transition: background 200ms ease, border-color 200ms ease;
 }
 .app-topbar__user:hover {
-  background: #fff;
+  background: rgba(102, 85, 255, 0.12);
+  border-color: rgba(140, 165, 255, 0.24);
 }
 .app-topbar__name {
   display: none;
@@ -217,7 +228,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 13px;
-  color: #334155;
+  color: #c3d0f2;
 }
 @media (min-width: 640px) {
   .app-topbar__search {
@@ -227,14 +238,6 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
     transform: translateX(-50%);
   }
 }
-@media (min-width: 1024px) {
-  .app-topbar__name {
-    display: inline;
-  }
-}
-@media (max-width: 639px) {
-  .app-topbar__brand-text {
-    display: none;
-  }
-}
+@media (min-width: 1024px) { .app-topbar__name { display: inline; } }
+@media (max-width: 639px) { .app-topbar__brand-text { display: none; } }
 </style>

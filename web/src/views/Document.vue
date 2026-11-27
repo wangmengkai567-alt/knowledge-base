@@ -6,6 +6,7 @@ import type { UploadInstance, UploadRequestOptions } from 'element-plus'
 import { documentApi } from '@/api/document'
 import { knowledgeApi } from '@/api/knowledge'
 import DocumentList from '@/components/Knowledge/DocumentList.vue'
+import HoloDocument from '@/components/Visual/HoloDocument.vue'
 import type { DocDetail, DocItem, KnowledgeBase } from '@/types'
 
 const props = defineProps<{ kbId: string }>()
@@ -43,6 +44,37 @@ const uploadDocuments = computed(() => {
 const ingestionLabel: Record<DocItem['ingestionStatus'], string> = {
   pending: '待处理', processing: '入库中', failed: '入库失败', ready: '已入库',
 }
+
+/** 上传流水线只反映真实阶段：传输进度来自 axios，入库阶段来自后端 stages。 */
+const uploadPipeline = computed(() => {
+  const state = upload.value
+  if (!state) return [] as { label: string; status: 'done' | 'active' | 'failed' | 'idle' }[]
+  const doc = uploadDocuments.value[0]
+  const nodes: { label: string; status: 'done' | 'active' | 'failed' | 'idle' }[] = [
+    { label: '传输', status: state.phase === 'sending' ? 'active' : 'done' },
+    {
+      label: '保存',
+      status: ['checking', 'checked', 'unverified', 'saved'].includes(state.phase) ? 'done'
+        : state.phase === 'waiting' ? 'active' : 'idle',
+    },
+  ]
+  const stages = [
+    ['parse', '解析'],
+    ['chunk', '分块'],
+    ['vector', '向量'],
+    ['keyword', '关键词'],
+  ] as const
+  for (const [key, label] of stages) {
+    const s = doc?.stages?.[key]
+    nodes.push({
+      label,
+      status: !s || s.status === 'pending' ? 'idle'
+        : s.status === 'completed' || s.status === 'skipped' ? 'done'
+          : s.status === 'failed' ? 'failed' : 'active',
+    })
+  }
+  return nodes
+})
 
 const uploadMessage = computed(() => {
   switch (upload.value?.phase) {
@@ -277,11 +309,7 @@ onUnmounted(() => {
         </p>
       </div>
       <div class="docs-art" aria-hidden="true">
-        <div class="docs-art__shelf" />
-        <div class="docs-art__book docs-art__book--a" />
-        <div class="docs-art__book docs-art__book--b" />
-        <div class="docs-art__file" />
-        <div class="docs-art__stack" />
+        <HoloDocument compact />
       </div>
     </header>
 
@@ -294,6 +322,17 @@ onUnmounted(() => {
         :show-text="upload.phase === 'sending' && upload.percent !== null"
         :indeterminate="upload.phase !== 'sending' || upload.percent === null"
       />
+      <div v-if="uploadPipeline.length" class="pipeline upload-pipeline">
+        <template v-for="(node, i) in uploadPipeline" :key="node.label">
+          <span v-if="i" class="pipeline__link" :class="{ 'is-done': node.status === 'done' }" />
+          <span
+            class="pipeline__node"
+            :class="{ 'is-active': node.status === 'active', 'is-done': node.status === 'done', 'is-failed': node.status === 'failed' }"
+          >
+            <i class="pipeline__dot" />{{ node.label }}
+          </span>
+        </template>
+      </div>
       <div v-if="!uploadBusy" class="flex flex-wrap gap-x-4 gap-y-2">
         <el-button
           v-for="doc in uploadDocuments"

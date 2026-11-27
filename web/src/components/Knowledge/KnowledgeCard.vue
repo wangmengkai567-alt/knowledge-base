@@ -26,7 +26,14 @@ function onCardClick() {
 </script>
 
 <template>
-  <article class="kb-tile" :data-tone="tone" @click="onCardClick" @pointermove="onMove" @pointerleave="onLeave">
+  <article
+    class="kb-tile"
+    :data-tone="tone"
+    :style="{ '--i': String(index ?? 0) }"
+    @click="onCardClick"
+    @pointermove="onMove"
+    @pointerleave="onLeave"
+  >
     <div class="kb-tile__top">
       <span class="kb-tile__icon">
         <el-icon :size="18"><component :is="icon" /></el-icon>

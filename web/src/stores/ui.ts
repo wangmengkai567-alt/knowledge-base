@@ -5,6 +5,9 @@ export const useUiStore = defineStore('ui', () => {
   const sidebarCollapsed = ref<boolean>(localStorage.getItem('sidebar_collapsed') === '1')
   const commandPaletteOpen = ref(false)
   const mobileSidebarOpen = ref(false)
+  const theme = ref<'dark' | 'light'>(
+    (document.documentElement.getAttribute('data-theme') as 'dark' | 'light') || 'dark',
+  )
 
   function toggleSidebar() {
     sidebarCollapsed.value = !sidebarCollapsed.value
@@ -19,5 +22,25 @@ export const useUiStore = defineStore('ui', () => {
     mobileSidebarOpen.value = false
   }
 
-  return { sidebarCollapsed, commandPaletteOpen, mobileSidebarOpen, toggleSidebar, toggleMobileSidebar, closeMobileSidebar }
+  function applyTheme(next: 'dark' | 'light') {
+    theme.value = next
+    document.documentElement.setAttribute('data-theme', next)
+    localStorage.setItem('ui_theme', next)
+  }
+
+  function toggleTheme() {
+    applyTheme(theme.value === 'dark' ? 'light' : 'dark')
+  }
+
+  return {
+    sidebarCollapsed,
+    commandPaletteOpen,
+    mobileSidebarOpen,
+    theme,
+    toggleSidebar,
+    toggleMobileSidebar,
+    closeMobileSidebar,
+    applyTheme,
+    toggleTheme,
+  }
 })

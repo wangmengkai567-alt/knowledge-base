@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Message, Lock, User, View, Hide } from '@element-plus/icons-vue'
+import { Lock, User, View, Hide } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 import { ElMessage } from 'element-plus'
 import BrandMark from '@/components/Common/BrandMark.vue'
@@ -22,14 +22,9 @@ const form = reactive({
 })
 const loading = ref(false)
 const showPwd = ref(false)
-const tab = ref<'account' | 'otp'>('account')
 
 async function onSubmit() {
   if (loading.value) return
-  if (tab.value === 'otp') {
-    ElMessage.info('验证码登录即将开放，请使用账号登录')
-    return
-  }
   if (!form.email || !form.password) {
     ElMessage.warning('请输入邮箱与密码')
     return
@@ -46,10 +41,6 @@ async function onSubmit() {
   } finally {
     loading.value = false
   }
-}
-
-function soon() {
-  ElMessage.info('该能力即将开放')
 }
 </script>
 
@@ -130,46 +121,33 @@ function soon() {
           <p class="mt-1 text-[13px] text-ink-400">欢迎回来，请登录您的账号</p>
         </div>
 
-        <div class="login-tabs">
-          <button type="button" :class="{ 'is-on': tab === 'account' }" @click="tab = 'account'">账号登录</button>
-          <button type="button" :class="{ 'is-on': tab === 'otp' }" @click="tab = 'otp'">验证码登录</button>
+        <label class="login-field">
+          <el-icon><User /></el-icon>
+          <input v-model="form.email" type="text" placeholder="请输入邮箱" autocomplete="username" />
+        </label>
+        <label class="login-field">
+          <el-icon><Lock /></el-icon>
+          <input
+            v-model="form.password"
+            :type="showPwd ? 'text' : 'password'"
+            placeholder="请输入密码"
+            autocomplete="current-password"
+          />
+          <button
+            class="login-eye"
+            type="button"
+            :aria-label="showPwd ? '隐藏密码' : '显示密码'"
+            @click="showPwd = !showPwd"
+          >
+            <el-icon><Hide v-if="showPwd" /><View v-else /></el-icon>
+          </button>
+        </label>
+        <div class="mb-4 flex items-center text-[12px] text-ink-500">
+          <label class="inline-flex cursor-pointer items-center gap-1.5">
+            <input v-model="form.remember" type="checkbox" class="accent-brand-600" />
+            记住账号
+          </label>
         </div>
-
-        <template v-if="tab === 'account'">
-          <label class="login-field">
-            <el-icon><User /></el-icon>
-            <input v-model="form.email" type="text" placeholder="请输入邮箱" autocomplete="username" />
-          </label>
-          <label class="login-field">
-            <el-icon><Lock /></el-icon>
-            <input
-              v-model="form.password"
-              :type="showPwd ? 'text' : 'password'"
-              placeholder="请输入密码"
-              autocomplete="current-password"
-            />
-            <button
-              class="login-eye"
-              type="button"
-              :aria-label="showPwd ? '隐藏密码' : '显示密码'"
-              @click="showPwd = !showPwd"
-            >
-              <el-icon><Hide v-if="showPwd" /><View v-else /></el-icon>
-            </button>
-          </label>
-          <div class="mb-4 flex items-center justify-between text-[12px] text-ink-500">
-            <label class="inline-flex cursor-pointer items-center gap-1.5">
-              <input v-model="form.remember" type="checkbox" class="accent-brand-600" />
-              记住账号
-            </label>
-            <button type="button" class="text-brand-600 hover:underline" @click="soon">忘记密码?</button>
-          </div>
-        </template>
-        <template v-else>
-          <p class="mb-4 rounded-xl bg-brand-50 px-3 py-3 text-center text-[13px] text-brand-700">
-            验证码登录即将开放，请使用账号登录。
-          </p>
-        </template>
 
         <button
           class="login-submit btn-shine"
@@ -181,29 +159,10 @@ function soon() {
           {{ loading ? '登录中…' : '登录 →' }}
         </button>
 
-        <p class="mt-5 text-center text-[11px] tracking-wide text-ink-400">其他登录方式</p>
-        <div class="mt-3 flex justify-center gap-3">
-          <button class="login-social" type="button" title="GitHub" @click="soon">
-            <svg viewBox="0 0 24 24" class="h-4 w-4" fill="currentColor">
-              <path
-                d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.46-1.16-1.12-1.47-1.12-1.47-.92-.63.07-.62.07-.62 1 .07 1.53 1.04 1.53 1.04.9 1.55 2.36 1.1 2.94.84.09-.65.35-1.1.64-1.35-2.22-.25-4.56-1.11-4.56-4.95 0-1.1.39-1.99 1.03-2.69-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02A9.56 9.56 0 0 1 12 6.84c.85 0 1.7.11 2.5.33 1.9-1.29 2.74-1.02 2.74-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.6 1.03 2.69 0 3.85-2.34 4.7-4.57 4.95.36.31.68.92.68 1.86v2.76c0 .26.18.58.69.48A10 10 0 0 0 12 2Z"
-              />
-            </svg>
-          </button>
-          <button class="login-social login-social--wechat" type="button" title="微信" @click="soon">
-            <svg viewBox="0 0 24 24" class="h-4 w-4" fill="currentColor">
-              <path
-                d="M9.5 4.2c-4.1 0-7.4 2.8-7.4 6.3 0 2 1.1 3.8 2.9 5l-.7 2.2 2.5-1.3c.8.2 1.7.4 2.6.4.3 0 .5 0 .8 0A5.3 5.3 0 0 1 9 12.3c0-3.4 3.2-6.1 7.2-6.3C15.3 4.4 12.6 4.2 9.5 4.2Zm-2 4.1a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8Zm4.1 0a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8Zm10.8 4c0-3.1-3-5.6-6.6-5.6s-6.6 2.5-6.6 5.6 3 5.6 6.6 5.6c.7 0 1.4-.1 2.1-.3l2.1 1.1-.6-1.9c1.5-1 2.4-2.5 2.4-4.5Zm-8.6-1a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Zm4 0a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Z"
-              />
-            </svg>
-          </button>
-          <button class="login-social" type="button" title="邮箱" @click="soon">
-            <el-icon><Message /></el-icon>
-          </button>
-        </div>
-        <p class="mt-5 text-center text-[12px] text-ink-400">
+        <!-- 注册入口仅作呈现，后续接入注册页 -->
+        <p class="mt-6 text-center text-[12px] text-ink-400">
           还没有账号？
-          <button type="button" class="login-register" @click="soon">立即注册</button>
+          <button type="button" class="login-register">立即注册</button>
         </p>
       </form>
     </div>

@@ -6,6 +6,7 @@ import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import './style/element-override.css'
 import './style/index.css'
 import './style/markdown.css'
+import './style/future.css'
 import App from './App.vue'
 import router from './router'
 

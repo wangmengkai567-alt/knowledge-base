@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import { useUiStore } from '@/stores/ui'
 import { HomeFilled, Collection, Clock, Star } from '@element-plus/icons-vue'
 import { usePointerGlow } from '@/hooks/usePointerGlow'
-import BrandMark from '@/components/Common/BrandMark.vue'
+import AiMascot from '@/components/Visual/AiMascot.vue'
 import type { Component } from 'vue'
 
 const ui = useUiStore()
@@ -63,7 +63,7 @@ function isActive(path: string) {
       @pointermove="onMove"
       @pointerleave="onLeave"
     >
-      <BrandMark size="sm" />
+      <AiMascot compact />
       <div>
         <p>AI 知识库助手</p>
         <span>基于大模型的智能知识问答系统</span>
@@ -92,20 +92,13 @@ function isActive(path: string) {
   height: 100%;
   padding: 14px 14px 16px;
   overflow: hidden;
-  background: transparent;
-  transition: width 220ms cubic-bezier(0.16, 1, 0.3, 1), padding 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  background: rgba(7, 16, 45, 0.62);
+  border-right: 1px solid rgba(130, 160, 255, 0.14);
+  backdrop-filter: blur(18px);
+  transition: width 300ms cubic-bezier(0.16, 1, 0.3, 1), padding 300ms cubic-bezier(0.16, 1, 0.3, 1);
 }
-.app-rail.is-collapsed {
-  width: 76px;
-  padding-inline: 12px;
-  align-items: center;
-}
-.app-rail__nav {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 6px;
-}
+.app-rail.is-collapsed { width: 76px; padding-inline: 12px; align-items: center; }
+.app-rail__nav { display: flex; flex: 1; flex-direction: column; gap: 6px; }
 .rail-link {
   position: relative;
   display: flex;
@@ -114,17 +107,24 @@ function isActive(path: string) {
   height: 44px;
   padding: 0 14px;
   overflow: hidden;
-  border-radius: 14px;
-  color: #64748b;
+  border-radius: 13px;
+  color: #7d8cad;
   text-decoration: none;
   font-size: 14px;
   font-weight: 500;
   isolation: isolate;
-  transition:
-    color 160ms ease,
-    background 160ms ease,
-    transform 160ms ease,
-    box-shadow 160ms ease;
+  transition: color 200ms ease, background 200ms ease, transform 200ms ease, box-shadow 200ms ease;
+}
+.rail-link::before {
+  content: '';
+  position: absolute;
+  left: 0; top: 12%; bottom: 12%;
+  width: 2px;
+  border-radius: 99px;
+  background: linear-gradient(180deg, #8b7dff, #00c8ff);
+  opacity: 0;
+  transform: scaleY(0.4);
+  transition: opacity 240ms ease, transform 240ms ease;
 }
 .rail-link::after {
   content: '';
@@ -132,43 +132,28 @@ function isActive(path: string) {
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  background: radial-gradient(120px circle at var(--mx) var(--my), rgba(255, 255, 255, 0.85), transparent 55%);
+  background: radial-gradient(120px circle at var(--mx) var(--my), rgba(140, 130, 255, 0.22), transparent 60%);
   opacity: 0;
-  transition: opacity 160ms ease;
+  transition: opacity 200ms ease;
 }
-.rail-link > * {
-  position: relative;
-  z-index: 1;
-}
-.rail-link .el-icon {
-  font-size: 18px;
-  transition: transform 160ms ease;
-}
+.rail-link > * { position: relative; z-index: 1; }
+.rail-link .el-icon { font-size: 18px; transition: transform 200ms ease; }
 .rail-link:hover {
-  color: #4338ca;
-  background: rgba(255, 255, 255, 0.72);
+  color: #e8ecff;
+  background: rgba(102, 85, 255, 0.1);
   transform: translateX(2px);
 }
-.rail-link:hover::after {
-  opacity: 1;
-}
-.rail-link:hover .el-icon {
-  transform: scale(1.08);
-}
+.rail-link:hover::after { opacity: 1; }
+.rail-link:hover .el-icon { transform: scale(1.1); }
 .rail-link.is-active {
-  color: #4f46e5;
+  color: #fff;
   font-weight: 650;
-  background: linear-gradient(90deg, #eef2ff, #e4e9ff 88%);
-  box-shadow: 0 8px 18px rgba(79, 70, 229, 0.1);
+  background: linear-gradient(90deg, rgba(102, 85, 255, 0.24), rgba(0, 200, 255, 0.06));
+  box-shadow: 0 8px 22px rgba(102, 85, 255, 0.16), inset 0 1px 0 rgba(200, 210, 255, 0.08);
 }
-.rail-link.is-active:hover {
-  transform: none;
-}
-.app-rail.is-collapsed .rail-link {
-  width: 44px;
-  padding: 0;
-  justify-content: center;
-}
+.rail-link.is-active::before { opacity: 1; transform: scaleY(1); }
+.rail-link.is-active:hover { transform: none; }
+.app-rail.is-collapsed .rail-link { width: 44px; padding: 0; justify-content: center; }
 .app-rail__promo {
   --mx: 70%;
   --my: 80%;
@@ -179,58 +164,37 @@ function isActive(path: string) {
   overflow: hidden;
   margin-top: 12px;
   padding: 14px;
-  border: 1px solid rgba(199, 210, 254, 0.7);
-  border-radius: 18px;
-  color: #312e81;
+  border: 1px solid rgba(140, 165, 255, 0.2);
+  border-radius: 16px;
+  color: #dce5ff;
   background:
-    radial-gradient(120px circle at 92% 120%, rgba(99, 102, 241, 0.16), transparent 52%),
-    linear-gradient(180deg, #eef2ff 0%, #f8fafc 100%);
-  box-shadow: 0 8px 20px rgba(79, 70, 229, 0.08);
+    radial-gradient(140px circle at 92% 120%, rgba(102, 85, 255, 0.24), transparent 55%),
+    linear-gradient(160deg, rgba(30, 45, 100, 0.7), rgba(12, 24, 60, 0.6));
+  box-shadow: 0 8px 24px rgba(2, 6, 24, 0.28);
   cursor: default;
-  transition: transform 180ms ease, box-shadow 180ms ease;
+  transition: transform 240ms ease, box-shadow 240ms ease;
 }
 .app-rail__promo::before {
   content: '';
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: radial-gradient(140px circle at var(--mx) var(--my), rgba(255, 255, 255, 0.55), transparent 58%);
+  background: radial-gradient(140px circle at var(--mx) var(--my), rgba(140, 130, 255, 0.2), transparent 60%);
   opacity: 0;
-  transition: opacity 180ms ease;
+  transition: opacity 200ms ease;
 }
-.app-rail__promo::after {
-  display: none;
-}
-.app-rail__promo:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 14px 28px rgba(79, 70, 229, 0.14);
-}
-.app-rail__promo:hover::before {
-  opacity: 1;
-}
+.app-rail__promo:hover { transform: translateY(-2px); box-shadow: 0 14px 32px rgba(102, 85, 255, 0.24); }
+.app-rail__promo:hover::before { opacity: 1; }
 .app-rail__promo p,
-.app-rail__promo span {
-  position: relative;
-  z-index: 1;
-}
+.app-rail__promo span { position: relative; z-index: 1; }
 .app-rail__promo p {
   display: block;
   margin: 0;
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.01em;
-  color: #1e1b4b;
+  color: #f1f5ff;
 }
-.app-rail__promo span {
-  display: block;
-  margin-top: 4px;
-  font-size: 11px;
-  line-height: 1.5;
-  color: #64748b;
-}
-.app-rail__copy {
-  margin: 12px 4px 0;
-  font-size: 11px;
-  color: #94a3b8;
-}
+.app-rail__promo span { display: block; margin-top: 4px; font-size: 11px; line-height: 1.5; color: #8998bc; }
+.app-rail__copy { margin: 12px 4px 0; font-size: 11px; color: #5f6e92; }
 </style>

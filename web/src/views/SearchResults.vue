@@ -5,6 +5,7 @@ import { ChatDotRound, FolderOpened, Grid, List } from '@element-plus/icons-vue'
 import { useSearch } from '@/hooks/useSearch'
 import { useKnowledgeStore } from '@/stores/knowledge'
 import { useQuestionHandoffStore } from '@/stores/questionHandoff'
+import AiMascot from '@/components/Visual/AiMascot.vue'
 import FilterPanel from '@/components/Search/FilterPanel.vue'
 import SearchBox from '@/components/Search/SearchBox.vue'
 import SearchResult from '@/components/Search/SearchResult.vue'
@@ -106,11 +107,20 @@ const emptyMessage = computed(() => {
       <div class="qa-page__title">
         <span class="qa-page__mark">
           <el-icon><ChatDotRound /></el-icon>
+          <span class="ai-orbit" aria-hidden="true"><i /><i /><i /></span>
         </span>
         <div>
           <h1>智能问答</h1>
           <p>查找知识库资料，也可允许联网补充答案</p>
         </div>
+      </div>
+      <div class="qa-page__agent">
+        <AiMascot />
+        <span class="qa-page__agent-tag">
+          <i />
+          AI Agent
+          <small>{{ loading ? '正在执行并分析…' : '已就绪，可发起提问' }}</small>
+        </span>
       </div>
     </div>
 
@@ -127,7 +137,7 @@ const emptyMessage = computed(() => {
 
     <div v-if="submitted" class="qa-page__stack mt-4">
       <p v-if="viewingSaved" class="text-xs font-medium text-ink-500">历史回答</p>
-      <dl class="flex flex-wrap gap-x-5 gap-y-1 rounded-xl border border-ink-100 bg-white/90 px-4 py-3 text-sm">
+      <dl class="flex flex-wrap gap-x-5 gap-y-1 rounded-xl border border-[var(--line)] bg-[rgba(14,28,68,0.5)] px-4 py-3 text-sm backdrop-blur-xl">
         <div class="min-w-0">
           <dt class="inline font-medium text-ink-700">本次检索范围</dt>
           <dd class="ml-2 inline break-words text-ink-600">{{ (viewingSaved ? submitted.kbIds.map(knowledge.getKbName) : submitted.kbNames).join('、') }}</dd>
@@ -186,9 +196,9 @@ const emptyMessage = computed(() => {
           :title="error ? '检索失败' : docScope === 'related' ? '暂无关联文档' : '未找到相关资料'"
           :description="emptyMessage"
         />
-        <div v-else class="related-list" :class="{ 'is-grid': viewMode === 'grid' }">
+        <transition-group v-else name="result" tag="div" class="related-list" :class="{ 'is-grid': viewMode === 'grid' }">
           <SearchResult v-for="h in scopedHits" :key="h.docId" :hit="h" :query="submitted.query" :layout="viewMode" />
-        </div>
+        </transition-group>
         <Pagination
           v-if="!loading && scopedHits.length"
           class="related-pager"
@@ -212,48 +222,99 @@ const emptyMessage = computed(() => {
   gap: 16px;
   margin-bottom: 18px;
 }
-.qa-page__title {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  min-width: 0;
-}
+.qa-page__title { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
 .qa-page__mark {
-  display: flex;
-  height: 40px;
-  width: 40px;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
   flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
   border-radius: 14px;
-  color: #4f46e5;
-  background: #eef2ff;
-  font-size: 20px;
+  color: #fff;
+  background: linear-gradient(145deg, #8b7dff, #6655ff);
+  box-shadow: 0 10px 28px rgba(102, 85, 255, 0.42);
+  font-size: 21px;
 }
+.qa-page__mark::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border-radius: 18px;
+  border: 1px solid rgba(0, 200, 255, 0.35);
+  animation: ring-spin 10s linear infinite;
+}
+@keyframes ring-spin { to { transform: rotate(360deg); } }
 .qa-page__head h1 {
   margin: 0;
   font-size: 22px;
   font-weight: 750;
   letter-spacing: -0.03em;
-  color: #0f172a;
+  color: #f1f5ff;
 }
-.qa-page__head p {
-  margin: 4px 0 0;
-  font-size: 13px;
-  color: #64748b;
+.qa-page__head p { margin: 4px 0 0; font-size: 13px; color: #94a3b8; }
+.qa-page__agent {
+  position: relative;
+  display: flex;
+  width: 190px;
+  height: 82px;
+  flex-shrink: 0;
+  align-items: flex-end;
+  justify-content: flex-end;
+  pointer-events: none;
 }
+.qa-page__agent :deep(.ai-mascot) {
+  position: absolute;
+  right: -4px;
+  top: -30px;
+  width: 96px;
+  height: 96px;
+}
+.qa-page__agent-tag {
+  position: relative;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+  padding: 7px 11px;
+  border: 1px solid rgba(140, 175, 255, 0.28);
+  border-radius: 12px;
+  background: rgba(11, 23, 64, 0.72);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 10px 26px rgba(2, 6, 24, 0.4), inset 0 1px 0 rgba(190, 210, 255, 0.08);
+  color: #e6ecff;
+  font-size: 12px;
+  font-weight: 650;
+}
+.qa-page__agent-tag i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #00c8ff;
+  box-shadow: 0 0 10px rgba(0, 200, 255, 0.9);
+  animation: pulse-dot 1.6s ease-in-out infinite;
+}
+.qa-page__agent-tag small { color: #94a3b8; font-size: 11px; font-weight: 500; }
+@media (max-width: 900px) { .qa-page__agent { display: none; } }
 .qa-page__stack {
   display: flex;
   flex-direction: column;
   gap: 18px;
 }
+.qa-page__stack > * {
+  animation: stack-in 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.qa-page__stack > *:nth-child(2) { animation-delay: 60ms; }
+.qa-page__stack > *:nth-child(3) { animation-delay: 120ms; }
+@keyframes stack-in {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 .related-panel {
   min-width: 0;
-  padding: 16px 18px 10px;
-  border: 1px solid rgba(226, 232, 240, 0.95);
+  padding: 18px 20px 12px;
   border-radius: 20px;
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.04);
 }
 .related-head {
   display: flex;
@@ -268,38 +329,37 @@ const emptyMessage = computed(() => {
   gap: 8px;
   margin: 0;
   font-size: 14px;
-  color: #475569;
+  color: #b9c6e8;
 }
-.related-head__icon {
-  color: #64748b;
-  font-size: 16px;
-}
-.related-head b {
-  color: #0f172a;
-  font-weight: 700;
-}
+.related-head__icon { color: #7ca8ff; font-size: 16px; }
+.related-head b { color: #f1f5ff; font-weight: 700; }
 .view-toggle {
   display: inline-flex;
-  gap: 8px;
+  gap: 6px;
 }
 .view-toggle button {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid rgba(128, 158, 255, 0.2);
   border-radius: 10px;
-  background: #fff;
+  background: rgba(120, 145, 255, 0.06);
   padding: 6px 12px;
   font-size: 12px;
-  color: #64748b;
+  color: #94a3b8;
   cursor: pointer;
+  transition: all 200ms ease;
+}
+.view-toggle button:hover {
+  color: #fff;
+  border-color: rgba(150, 170, 255, 0.4);
 }
 .view-toggle button.is-active {
   color: #fff;
-  background: #4f46e5;
-  border-color: #4f46e5;
+  background: linear-gradient(100deg, #6655ff, #00a8ff);
+  border-color: transparent;
   font-weight: 650;
-  box-shadow: 0 8px 16px rgba(79, 70, 229, 0.22);
+  box-shadow: 0 8px 18px rgba(102, 85, 255, 0.32);
 }
 .related-list {
   display: flex;
@@ -311,12 +371,13 @@ const emptyMessage = computed(() => {
   grid-template-columns: 1fr;
   gap: 12px;
 }
-.related-pager {
-  margin-top: 4px;
-}
+.related-pager { margin-top: 4px; }
+.result-enter-active,
+.result-leave-active { transition: opacity 240ms ease, transform 240ms cubic-bezier(0.16, 1, 0.3, 1); }
+.result-enter-from { opacity: 0; transform: translateY(10px); }
+.result-leave-to { opacity: 0; transform: scale(0.98); }
+.result-move { transition: transform 260ms ease; }
 @media (min-width: 1024px) {
-  .related-list.is-grid {
-    grid-template-columns: 1fr 1fr;
-  }
+  .related-list.is-grid { grid-template-columns: 1fr 1fr; }
 }
 </style>

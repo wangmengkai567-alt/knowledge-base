@@ -18,7 +18,7 @@ withDefaults(
 <template>
   <div class="flex flex-col items-center justify-center py-16 text-center">
     <div
-      class="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-50 to-white text-brand-500 shadow-sm ring-1 ring-brand-100/80 animate-float"
+      class="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-[rgba(102,85,255,0.24)] to-[rgba(0,200,255,0.08)] text-brand-500 shadow-sm ring-1 ring-brand-100/80 animate-float"
     >
       <el-icon :size="28"><component :is="icon" /></el-icon>
     </div>

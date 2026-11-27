@@ -9,7 +9,15 @@ import { useUserStore } from '@/stores/user'
 import { usePagePointer } from '@/hooks/useMouseMotion'
 import { useQuestionHandoffStore } from '@/stores/questionHandoff'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { MagicStick, Document, Lock, ChatDotRound } from '@element-plus/icons-vue'
 import type { KnowledgeBase, QuestionRequest } from '@/types'
+
+const features = [
+  { icon: MagicStick, title: '智能检索', desc: '基于大模型的语义理解，精准匹配' },
+  { icon: Document, title: '多格式支持', desc: '支持 PDF、Markdown 等多种格式' },
+  { icon: Lock, title: '知识管理', desc: '灵活的权限管理与知识分类' },
+  { icon: ChatDotRound, title: '高效问答', desc: '提供准确、可追溯的答案' },
+]
 
 const router = useRouter()
 const knowledge = useKnowledgeStore()
@@ -85,10 +93,11 @@ function onEdit() {
         v-model:allow-web="allowWeb"
         class="mt-5"
         hero
+        submit-label="开始搜索"
         @submit="ask"
       />
       <div class="relative mt-3 flex flex-wrap items-center gap-2">
-        <span class="text-[11px] text-white/60">热门搜索</span>
+        <span class="text-[11px] text-white/60">🔥 热门搜索</span>
         <button
           v-for="h in hotSearches"
           :key="h"
@@ -127,32 +136,11 @@ function onEdit() {
     <section class="feat-panel mt-6">
       <p class="mb-4 text-[14px] font-semibold text-ink-800">功能特性</p>
       <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div class="feat-item">
-          <span>⚡</span>
+        <div v-for="f in features" :key="f.title" class="feat-item">
+          <span><el-icon><component :is="f.icon" /></el-icon></span>
           <div>
-            <b>智能检索</b>
-            <p>基于大模型的语义理解，精准匹配</p>
-          </div>
-        </div>
-        <div class="feat-item">
-          <span>📄</span>
-          <div>
-            <b>多格式支持</b>
-            <p>支持 PDF、Markdown 等多种格式</p>
-          </div>
-        </div>
-        <div class="feat-item">
-          <span>🛡</span>
-          <div>
-            <b>知识管理</b>
-            <p>灵活的权限管理与知识分类</p>
-          </div>
-        </div>
-        <div class="feat-item">
-          <span>💬</span>
-          <div>
-            <b>高效问答</b>
-            <p>提供准确、可追溯的答案</p>
+            <b>{{ f.title }}</b>
+            <p>{{ f.desc }}</p>
           </div>
         </div>
       </div>

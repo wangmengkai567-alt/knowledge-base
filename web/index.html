@@ -16,6 +16,14 @@
     <title>AI 知识库智能检索平台</title>
   </head>
   <body>
+    <script>
+      // 在样式生效前确定主题，避免刷新时明暗闪烁。
+      (function () {
+        var saved = localStorage.getItem('ui_theme')
+        var theme = saved === 'light' || saved === 'dark' ? saved : 'dark'
+        document.documentElement.setAttribute('data-theme', theme)
+      })()
+    </script>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

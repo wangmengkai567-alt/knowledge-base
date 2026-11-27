@@ -187,6 +187,7 @@ function removeSelected() {
         <span>状态</span>
         <span>操作</span>
       </div>
+      <transition-group name="doc-row" tag="div">
       <div
         v-for="(row, i) in paged"
         :key="row.docId"
@@ -243,6 +244,7 @@ function removeSelected() {
           </el-dropdown>
         </div>
       </div>
+      </transition-group>
     </div>
 
     <div v-if="filtered.length" class="docs-pager">
@@ -264,3 +266,13 @@ function removeSelected() {
     </div>
   </div>
 </template>
+
+<style scoped>
+.doc-row-enter-active,
+.doc-row-leave-active {
+  transition: opacity 240ms ease, transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.doc-row-enter-from { opacity: 0; transform: translateY(10px); }
+.doc-row-leave-to { opacity: 0; transform: translateY(-6px); }
+.doc-row-move { transition: transform 260ms cubic-bezier(0.16, 1, 0.3, 1); }
+</style>

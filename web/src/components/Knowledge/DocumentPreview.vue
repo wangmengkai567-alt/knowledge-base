@@ -2,7 +2,10 @@
 import { ref, computed, watch } from 'vue'
 import { Document, Files } from '@element-plus/icons-vue'
 import { formatFileSize, formatDate } from '@/utils/format'
+import { usePointerGlow } from '@/hooks/usePointerGlow'
 import type { DocDetail } from '@/types'
+
+const glow = usePointerGlow()
 
 const props = defineProps<{
   doc: DocDetail | null
@@ -35,19 +38,19 @@ const htmlPage = computed(() => {
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="referrer" content="no-referrer">
 <style>
-  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif;line-height:1.75;color:#1f2937;background:#fff;margin:0;padding:32px 48px;}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif;line-height:1.75;color:#c3d0f2;background:#071034;margin:0;padding:32px 48px;}
   .markdown-body{max-width:1280px;margin:0 auto;}
-  h1,h2,h3,h4{line-height:1.3;margin:1.4em 0 .6em;font-weight:600;}
+  h1,h2,h3,h4{line-height:1.3;margin:1.4em 0 .6em;font-weight:600;color:#f1f5ff;}
   h1{font-size:1.8em;} h2{font-size:1.5em;} h3{font-size:1.25em;}
   p{margin:.8em 0;}
   img{max-width:100%;height:auto;border-radius:6px;margin:.6em 0;}
-  a{color:#2563eb;}
-  pre{background:#f6f8fa;padding:14px 16px;border-radius:8px;overflow:auto;}
-  code{background:#f6f8fa;padding:2px 5px;border-radius:4px;font-size:.9em;}
+  a{color:#8b7dff;}
+  pre{background:#0b1740;border:1px solid rgba(128,158,255,.18);padding:14px 16px;border-radius:8px;overflow:auto;}
+  code{background:#0b1740;padding:2px 5px;border-radius:4px;font-size:.9em;color:#9fe8ff;}
   pre code{background:none;padding:0;}
-  blockquote{border-left:4px solid #e5e7eb;margin:1em 0;padding:.2em 1em;color:#4b5563;background:#f9fafb;}
+  blockquote{border-left:4px solid #6655ff;margin:1em 0;padding:.2em 1em;color:#94a3b8;background:rgba(102,85,255,.08);}
   table{border-collapse:collapse;margin:1em 0;width:100%;}
-  th,td{border:1px solid #e5e7eb;padding:8px 12px;text-align:left;}
+  th,td{border:1px solid rgba(128,158,255,.2);padding:8px 12px;text-align:left;}
   ul,ol{padding-left:1.6em;}
 </style>
 </head>
@@ -57,7 +60,11 @@ const htmlPage = computed(() => {
 </script>
 
 <template>
-  <div class="flex h-full flex-col liquid-card rounded-2xl p-5">
+  <div
+    class="doc-preview-card flex h-full flex-col liquid-card rounded-2xl p-5"
+    @pointermove="glow.onMove"
+    @pointerleave="glow.onLeave"
+  >
     <div v-if="doc" class="flex min-h-0 flex-1 flex-col">
       <!-- 头部：标题与文件信息 -->
       <div class="flex items-start gap-3">
@@ -129,7 +136,7 @@ const htmlPage = computed(() => {
           :srcdoc="htmlPage"
           referrerpolicy="no-referrer"
           sandbox=""
-          class="html-render-frame border-0 bg-white"
+          class="html-render-frame border-0"
         ></iframe>
       </el-dialog>
     </div>
