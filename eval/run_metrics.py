@@ -199,9 +199,22 @@ def score_run(snapshot: dict, item: dict) -> dict:
     generation_protocol_valid = None
     if any("request_mode" in e["data"] for e in model_starts):
         final_calls = [e for e in model_starts if e["data"]["final"]]
+        first_model = model_starts[0]
+        program_search_ids = {
+            event["data"]["call_id"] for event in tool_starts
+            if event["sequence"] < first_model["sequence"]
+            and event["data"].get("origin") == "program"
+            and event["data"].get("tool") == "knowledge_base_search"
+        }
+        program_search_finished = any(
+            event["kind"] == "tool_finished" and event["sequence"] < first_model["sequence"]
+            and event["data"].get("call_id") in program_search_ids
+            and event["data"].get("status") in ("success", "empty")
+            for event in events
+        )
         generation_protocol_valid = (
             len(final_calls) <= 1
-            and model_starts[0]["data"].get("tool_choice") == "required"
+            and (first_model["data"].get("tool_choice") == "required" or program_search_finished)
             and all(
                 e["data"].get("request_mode") == ("strict_answer" if e["data"]["final"] else "native_tools")
                 and (e["data"].get("tool_definition_count") == 0 and e["data"].get("tool_choice") is None

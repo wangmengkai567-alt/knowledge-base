@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 from sqlalchemy import delete, func, select, update
 
 from internal.biz.constants import DocumentStatus, EmbeddingStatus
+from internal.biz.entity import DocumentSearchMetadata
+from internal.biz.ingestion_state import ingestion_status
 from internal.biz.repo import DocumentRepo
 from internal.data.converter import document_do_to_po, document_po_to_do
 from internal.data.models import ChunkPO, DocumentPO
@@ -46,16 +48,32 @@ class SQLAlchemyDocumentRepo(DocumentRepo):
         await self._attach_chunk_stats([doc])
         return doc
 
-    async def get_by_ids(self, document_ids: list[int]) -> list[Document]:
-        """根据 ID 列表批量查文档。"""
+    async def get_ready_search_metadata(self, document_ids: list[int]) -> list[DocumentSearchMetadata]:
+        """召回后复查入库状态与来源版本，仅读取组装候选所需的列。"""
         if not document_ids:
             return []
+        stmt = select(
+            DocumentPO.id, DocumentPO.knowledge_base_id, DocumentPO.filename,
+            DocumentPO.created_at, DocumentPO.updated_at, DocumentPO.stages,
+        ).where(DocumentPO.id.in_(document_ids))
         async with self._session_factory() as session:
-            stmt = select(DocumentPO).where(DocumentPO.id.in_(document_ids))
-            result = await session.execute(stmt)
-            docs = [document_po_to_do(po) for po in result.scalars().all()]
-        await self._attach_chunk_stats(docs)
-        return docs
+            rows = await session.execute(stmt)
+            return [
+                DocumentSearchMetadata(doc_id, kb_id, filename, updated_at or created_at)
+                for doc_id, kb_id, filename, created_at, updated_at, stages in rows
+                if ingestion_status(stages) == "ready"
+            ]
+
+    async def list_ready_ids(self, knowledge_base_id: int) -> list[int]:
+        """召回前仅根据文档 ID 和入库步骤筛选就绪文档。"""
+        stmt = (
+            select(DocumentPO.id, DocumentPO.stages)
+            .where(DocumentPO.knowledge_base_id == knowledge_base_id)
+            .order_by(DocumentPO.created_at.desc())
+        )
+        async with self._session_factory() as session:
+            rows = await session.execute(stmt)
+            return [doc_id for doc_id, stages in rows if ingestion_status(stages) == "ready"]
 
     async def list_distinct_kb_ids(self) -> list[int]:
         """返回文档记录引用过的非空知识库 ID，去除重复项。"""

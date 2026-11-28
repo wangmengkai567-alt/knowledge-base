@@ -159,6 +159,7 @@ class RAGBiz:
         user_id: int,
         allow_web: bool = False,
         rerank: bool | None = None,
+        initial_search: ToolCall | None = None,
         user_urls: tuple[str, ...] = (),
         cancelled: asyncio.Event | None = None,
         on_event: Callable[[AnswerRun, RunEvent], None] | None = None,
@@ -167,6 +168,7 @@ class RAGBiz:
 
         query 是问题，knowledge_base_ids 固定可检索范围，user_id 用于核对知识库所有权。
         allow_web 控制联网权限；user_urls 仅能在允许联网时登记为本次可读取的网页。
+        initial_search 是入口预先安排的知识库检索动作，仍使用本次工具会话与预算。
         cancelled 用于外部取消，on_event 接收执行进度。已处理的错误记录在返回的终态中，
         任务自身被取消时仍向上传播取消异常，交由应用服务完成清理与快照保存。
         """
@@ -188,6 +190,7 @@ class RAGBiz:
             knowledge_base_ids=list(run.scope.knowledge_base_ids),
             allow_web=allow_web,
             rerank=rerank,
+            initial_knowledge_search=initial_search is not None,
             counting=run.counting,
         )
         # 未指定最大输出量时使用配置上限；下方校验请求值不能超过这个上限。
@@ -231,7 +234,12 @@ class RAGBiz:
             # 先登记“尚无资料”的关键词匹配情况，循环取得资料后会更新这条 system 消息。
             messages.append(_coverage_control(query, []))
             # 循环会直接更新 run：成功时写入答案，遇到限制或失败时记录相应终态。
-            await self._loop(run, session, messages, output_tokens, temperature)
+            if initial_search is not None:
+                messages.append({"role": "system", "content": (
+                    "程序先按原问题检索知识库。阅读首查结果后，对缺少依据的主题改写查询补查；"
+                    "证据齐备或确认资料不足时，调用 finish_research。"
+                )})
+            await self._loop(run, session, messages, output_tokens, temperature, initial_search)
         except asyncio.CancelledError:
             # 用户取消或外层任务取消都先记为 cancelled，保留已经发生的用量和事件。
             run.finish("cancelled", "user_cancelled")
@@ -339,12 +347,14 @@ class RAGBiz:
         messages: list[dict],
         output_tokens: int,
         temperature: float | None,
+        initial_search: ToolCall | None,
     ) -> None:
         """驱动模型决策与工具执行，直到完成取证、发布答案或遇到运行限制。
 
         每轮先检查取消、时限和预算，再请求工具动作或最终回答；工具资料经去重和裁剪后，
         在下一次实际送模时登记。函数通过修改 run 和 session 保存进度，不返回答案字符串。
         """
+        program_search = initial_search is not None
         seen_calls: set[str] = set()  # 已执行动作的规范化参数键，用于拒绝重复工具动作。
         seen_ids: set[str] = set()    # 模型已使用的调用编号，防止同一编号绑定多份结果。
         seen_matches: set[tuple[str, int, int]] = set()  # 已返回的网页定位范围，用于判断是否获得新信息。
@@ -391,106 +401,52 @@ class RAGBiz:
                      remaining_tokens=remaining, final_reservation=reserve,
                      available_for_exploration=remaining - usage.reserved_tokens - reserve,
                      input_measurement=run.input_measurement)
-            request = [*messages, _final_control(run.exploration_stop_reason)] if final else messages
-            prepared = self._model.prepare_request(request, session, final=final,
-                                                   max_tokens=output_tokens, temperature=temperature)
-            estimate = prepared.estimate.estimated_input_tokens
-            if (
-                usage.model_calls >= limits.model_calls
-                or estimate > plan.input_ceiling
-                or estimate + output_tokens > remaining
-            ):
-                reason = ("model_call_limit" if usage.model_calls >= limits.model_calls else
-                          "input_budget" if estimate > plan.input_ceiling else "token_budget")
-                run.finish("budget_exhausted", reason)
-                return
-            self._model.validate_request(prepared)
-            # 最终请求只使用当前有效原文，并由程序建立证据编号到来源位置的映射。
-            catalog = []
-            if final:
-                with measure_latency("citation_check"):
-                    await self._model.executor.validate_sources(session, session.active_sources)
-                    catalog = bind_catalog(request, session.active_sources, run.scope, run.run_id)
-            self._check_active(run, session)
-            details = {name: value for name, value in asdict(prepared.estimate).items() if name != "estimated_input_tokens"}
-            # 发送前为本次输入和输出预留额度，并记录调用编号。
-            call_number = run.reserve_model(estimate, output_tokens, final, details=details)
-            run.model_requests.append({"model": self._budget.model, "call": call_number, "phase": "final" if final else "exploration",
-                                       "messages": prepared.messages, "tools": prepared.tools,
-                                       "response_format": prepared.response_format,
-                                       "output_limit": prepared.output_limit,
-                                       "tool_choice": None if final else "required",
-                                       "estimate": asdict(prepared.estimate)})
-            if pending_sources:
-                run.sources.extend(pending_sources)
-                run.emit("sources_updated", citation_ids=[s.citation_id for s in run.sources])
-                run.emit("evidence_coverage_updated", **evidence_coverage(session.question, run.sources))
-            pending_sources = []
-            session.delivered_citations = {source.citation_id: source for source in run.sources}
-            if final:
-                run.sources = list(session.active_sources)
-                run.evidence_catalog = catalog
-                run.final_request = prepared.messages
-                run.emit("evidence_catalog_prepared", evidence_ids=[item.evidence_id for item in catalog],
-                         answer_contract_version=ANSWER_CONTRACT_VERSION)
-            run.emit(
-                "model_started",
-                call=usage.model_calls,
-                final=final,
-                request_mode="strict_answer" if final else "native_tools",
-                tool_definition_count=len(prepared.tools),
-                tool_choice=None if final else "required",
-                exploration_stop_reason=run.exploration_stop_reason,
-                estimated_input_tokens=estimate,
-                **details,
-                output_limit=output_tokens,
-            )
-            try:
-                # 发送已准备的消息：取证阶段请求工具调用，最终阶段请求答案。
-                with measure_latency("final_model" if final else "initial_model" if call_number == 1 else "exploration_model"):
-                    result = await self._model.request_action(prepared, session)
-            except BaseException as exc:
-                # 请求失败仍可能携带服务端用量；有报告则结算，无报告则记录未知，不计作零。
-                reported = exc.metadata.get("reported_usage") if isinstance(exc, APIError) else None
-                if reported is not None:
-                    self._account(run, ChatResult("", self._budget.model, **reported), call_number, check_response=False)
-                else:
-                    run.unknown_model(call_number, getattr(exc, "reason", type(exc).__name__))
-                raise
-            # 按模型返回的实际用量结算本次预留。
-            self._account(run, result, call_number)
-            self._check_active(run, session)
-            if run.status != "running":
-                return
-            if final:
-                if result.tool_calls:
-                    run.finish("model_failed", "unexpected_tool_call", "INVALID_TOOL_RESPONSE")
-                else:
-                    run.final_response = result.content
-                    with measure_latency("citation_check"):
-                        await self._model.executor.validate_sources(session, session.active_sources)
-                        self._check_active(run, session)
-                        run.emit("evidence_sources_verified", phase="before_publish", evidence_count=len(run.evidence_catalog))
-                        self._publish(run, result)
-                return
-            if not result.tool_calls:
+            if initial_search is not None and not final:
+                tool_calls = [initial_search]
+                assistant = {"role": "assistant", "tool_calls": [initial_search.to_dict()]}
+                initial_search = None
+                origin = "program"
+            else:
+                result = await self._request_model_action(
+                    run, session, messages, plan, temperature, pending_sources, program_search,
+                )
+                if result is None:
+                    return
+                pending_sources = []
+                self._check_active(run, session)
+                if run.status != "running":
+                    return
+                if final:
+                    if result.tool_calls:
+                        run.finish("model_failed", "unexpected_tool_call", "INVALID_TOOL_RESPONSE")
+                    else:
+                        run.final_response = result.content
+                        with measure_latency("citation_check"):
+                            await self._model.executor.validate_sources(session, session.active_sources)
+                            self._check_active(run, session)
+                            run.emit("evidence_sources_verified", phase="before_publish", evidence_count=len(run.evidence_catalog))
+                            self._publish(run, result)
+                    return
+                tool_calls = result.tool_calls
+                assistant = result.to_message()
+                origin = "model"
+            if not tool_calls:
                 run.finish("model_failed", "evidence_not_requested", "REQUIRED_TOOL_CALL_MISSING")
                 return
-            if len(result.tool_calls) > 1 and any(call.name == "finish_research" for call in result.tool_calls):
+            if len(tool_calls) > 1 and any(call.name == "finish_research" for call in tool_calls):
                 run.finish("model_failed", "invalid_tool_batch", "FINISH_MUST_BE_ALONE")
                 return
-            if len({call.id for call in result.tool_calls}) != len(result.tool_calls) or any(
-                call.id in seen_ids for call in result.tool_calls
+            if len({call.id for call in tool_calls}) != len(tool_calls) or any(
+                call.id in seen_ids for call in tool_calls
             ):
                 run.finish("model_failed", "duplicate_call_id", "INVALID_TOOL_HISTORY")
                 return
-            seen_ids.update(call.id for call in result.tool_calls)
-            assistant = result.to_message()
-            assistant["content"] = ""  # 工具轮只保存动作，不保存模型的解释或内部推理。
+            seen_ids.update(call.id for call in tool_calls)
+            assistant["content"] = ""  # 工具轮只保存动作，不保存解释或内部推理。
             before_action = len(messages)
             messages.append(assistant)
             start = len(messages)
-            for call in result.tool_calls:
+            for call in tool_calls:
                 messages.append(self._denied(call, "RUN_STOPPED").to_message())
             # 新动作及其占位结果也占空间；执行前用同一装载器重新分配历史原文，保留收尾预算。
             prepared_history, reason = self._fit_results([], run, messages, start, session, output_tokens)
@@ -499,10 +455,10 @@ class RAGBiz:
                 # 保留上一份完整上下文和预留额度，用最后一轮回答明确结束。
                 del messages[before_action:]
                 run.stop_exploration(reason)
-                run.emit("tool_rejected", reason=reason, count=len(result.tool_calls))
+                run.emit("tool_rejected", reason=reason, count=len(tool_calls))
                 continue
             batch_results: list[ToolResult] = []
-            for index, call in enumerate(result.tool_calls):
+            for index, call in enumerate(tool_calls):
                 self._check_active(run, session)
                 if run.exploration_stop_reason:
                     break
@@ -527,10 +483,11 @@ class RAGBiz:
                     "tool_started",
                     call_id=call.id,
                     tool=call.name,
+                    origin=origin,
                     arguments_summary=call.arguments[:256],
                     call_key=key,
                 )
-                # 校验并执行模型提出的工具调用，取得资料或错误结果。
+                # 程序首查和模型工具调用共用校验、取证和错误处理。
                 with measure_latency("tool_execution"):
                     result_tool = await self._model.executor.execute(call, session)
                 if call.name in ("web_search", "web_read"):
@@ -600,6 +557,90 @@ class RAGBiz:
             # 本地空结果不能耗尽尚未尝试的联网取证机会；其他预算与停止条件照常生效。
             if no_progress >= 2 and (not session.scope.allow_web or web_attempted):
                 run.stop_exploration("no_new_evidence")
+
+    async def _request_model_action(
+        self,
+        run: AnswerRun,
+        session: ToolSession,
+        messages: list[dict],
+        plan: RequestBudgetPlan,
+        temperature: float | None,
+        pending_sources: list[AnswerSource | WebSource],
+        program_search: bool,
+    ) -> ChatResult | None:
+        """准备并发送一次真实模型请求，记入模型额度和送模原文。"""
+        final = bool(run.exploration_stop_reason)
+        usage, limits = run.usage, run.limits
+        remaining, output_tokens = plan.remaining_tokens, plan.output_tokens
+        request = [*messages, _final_control(run.exploration_stop_reason)] if final else messages
+        prepared = self._model.prepare_request(request, session, final=final,
+                                               max_tokens=output_tokens, temperature=temperature)
+        estimate = prepared.estimate.estimated_input_tokens
+        if (
+            usage.model_calls >= limits.model_calls
+            or estimate > plan.input_ceiling
+            or estimate + output_tokens > remaining
+        ):
+            reason = ("model_call_limit" if usage.model_calls >= limits.model_calls else
+                      "input_budget" if estimate > plan.input_ceiling else "token_budget")
+            run.finish("budget_exhausted", reason)
+            return None
+        self._model.validate_request(prepared)
+        # 最终请求只使用当前有效原文，并由程序建立证据编号到来源位置的映射。
+        catalog = []
+        if final:
+            with measure_latency("citation_check"):
+                await self._model.executor.validate_sources(session, session.active_sources)
+                catalog = bind_catalog(request, session.active_sources, run.scope, run.run_id)
+        self._check_active(run, session)
+        details = {name: value for name, value in asdict(prepared.estimate).items() if name != "estimated_input_tokens"}
+        # 发送前为本次输入和输出预留额度，并记录调用编号。
+        call_number = run.reserve_model(estimate, output_tokens, final, details=details)
+        run.model_requests.append({"model": self._budget.model, "call": call_number, "phase": "final" if final else "exploration",
+                                   "messages": prepared.messages, "tools": prepared.tools,
+                                   "response_format": prepared.response_format,
+                                   "output_limit": prepared.output_limit,
+                                   "tool_choice": None if final else "required",
+                                   "estimate": asdict(prepared.estimate)})
+        if pending_sources:
+            run.sources.extend(pending_sources)
+            run.emit("sources_updated", citation_ids=[s.citation_id for s in run.sources])
+            run.emit("evidence_coverage_updated", **evidence_coverage(session.question, run.sources))
+        session.delivered_citations = {source.citation_id: source for source in run.sources}
+        if final:
+            run.sources = list(session.active_sources)
+            run.evidence_catalog = catalog
+            run.final_request = prepared.messages
+            run.emit("evidence_catalog_prepared", evidence_ids=[item.evidence_id for item in catalog],
+                     answer_contract_version=ANSWER_CONTRACT_VERSION)
+        run.emit(
+            "model_started",
+            call=usage.model_calls,
+            final=final,
+            request_mode="strict_answer" if final else "native_tools",
+            tool_definition_count=len(prepared.tools),
+            tool_choice=None if final else "required",
+            exploration_stop_reason=run.exploration_stop_reason,
+            estimated_input_tokens=estimate,
+            **details,
+            output_limit=output_tokens,
+        )
+        try:
+            # 发送已准备的消息：取证阶段请求工具调用，最终阶段请求答案。
+            phase = "final_model" if final else "exploration_model" if program_search or call_number > 1 else "initial_model"
+            with measure_latency(phase):
+                result = await self._model.request_action(prepared, session)
+        except BaseException as exc:
+            # 请求失败仍可能携带服务端用量；有报告则结算，无报告则记录未知，不计作零。
+            reported = exc.metadata.get("reported_usage") if isinstance(exc, APIError) else None
+            if reported is not None:
+                self._account(run, ChatResult("", self._budget.model, **reported), call_number, check_response=False)
+            else:
+                run.unknown_model(call_number, getattr(exc, "reason", type(exc).__name__))
+            raise
+        # 按模型返回的实际用量结算本次预留。
+        self._account(run, result, call_number)
+        return result
 
     @staticmethod
     def _new_sources(

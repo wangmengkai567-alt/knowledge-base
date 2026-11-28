@@ -12,6 +12,7 @@ if TYPE_CHECKING:
         ChatResult,
         Chunk,
         Document,
+        DocumentSearchMetadata,
         EmbeddingResult,
         KnowledgeBase,
         RetrievalResult,
@@ -59,13 +60,18 @@ class DocumentRepo(ABC):
         ...
 
     @abstractmethod
-    async def get_by_ids(self, document_ids: list[int]) -> list[Document]:
-        """根据 ID 列表批量查文档，返回存在的文档列表。"""
+    async def get_ready_search_metadata(self, document_ids: list[int]) -> list[DocumentSearchMetadata]:
+        """批量读取当前仍就绪的候选文档元数据。"""
         ...
 
     @abstractmethod
     async def list_by_kb(self, knowledge_base_id: int) -> list[Document]:
         """列出知识库下所有文档。"""
+        ...
+
+    @abstractmethod
+    async def list_ready_ids(self, knowledge_base_id: int) -> list[int]:
+        """列出指定知识库中可以检索的文档 ID。"""
         ...
 
     @abstractmethod

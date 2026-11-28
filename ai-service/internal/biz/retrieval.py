@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING
 import structlog
 
 from internal.biz.entity import RetrievalResult, RetrievedChunk, SourceScore
-from internal.biz.ingestion_state import ingestion_status
 from internal.biz.materials import select_materials
 from internal.biz.query_plan import QueryPlan, plan_query
 from internal.biz.rrf import reciprocal_rank_fusion
@@ -155,11 +154,7 @@ class RetrievalBiz:
             nonlocal embedding_task
             # 各路召回在 top-k 前限定就绪文档，避免保留的旧索引耗尽候选。
             with measure_latency("database"):
-                documents = await self._document_repo.list_by_kb(knowledge_base_id)
-            document_ids = [
-                doc.id for doc in documents
-                if doc.id is not None and ingestion_status(doc.stages) == "ready"
-            ]
+                document_ids = await self._document_repo.list_ready_ids(knowledge_base_id)
             if not document_ids:
                 return []
 
@@ -216,10 +211,10 @@ class RetrievalBiz:
         # 按分块 ID 建立索引，供后面组装正文和来源信息。
         chunk_map = {c.id: c for c in chunks}
 
-        # 4. 批量获取 document 详情
+        # 4. 批量读取命中文档的检索元数据
         doc_ids = list({c.document_id for c in chunks})
         with measure_latency("database"):
-            documents = await self._document_repo.get_by_ids(doc_ids)
+            documents = await self._document_repo.get_ready_search_metadata(doc_ids)
         doc_map = {d.id: d for d in documents}
 
         # 5. 组装候选结果（不过早截断，保留全部候选供 Reranker 重排序）
@@ -231,7 +226,7 @@ class RetrievalBiz:
                 continue
 
             doc = doc_map.get(chunk.document_id)
-            if doc is None or ingestion_status(doc.stages) != "ready":
+            if doc is None:
                 continue
 
             # 根据数据库中的文档归属再次核对知识库 ID，不仅依赖索引 metadata。
@@ -249,7 +244,7 @@ class RetrievalBiz:
                 document_id=doc.id,
                 document_filename=doc.filename,
                 knowledge_base_id=doc.knowledge_base_id,
-                document_updated_at=doc.updated_at or doc.created_at,
+                document_updated_at=doc.updated_at,
             ))
 
         # 搜索列表每篇文档保留最高分分块；问答调用关闭此选项，保留同文档的多个相关分块。

@@ -81,6 +81,16 @@ class Document:
     embedding_completed_count: int = 0
 
 
+@dataclass(frozen=True)
+class DocumentSearchMetadata:
+    """就绪文档组装检索候选所需的归属、名称和版本。"""
+
+    id: int
+    knowledge_base_id: int
+    filename: str
+    updated_at: datetime
+
+
 @dataclass
 class Chunk:
     """文档分块领域对象 — 解析后文本的切片。

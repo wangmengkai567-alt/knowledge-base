@@ -53,6 +53,7 @@ from api.openapi.schemas.knowledge_base import (
 from api.openapi.schemas.rag import RAGQueryRequest, RAGQueryResponse, SavedRAGRunResponse
 from api.openapi.schemas.retrieval import RetrievalRequest, RetrievalResponse
 from internal.biz.tool_types import ANSWER_CONTRACT_VERSION
+from internal.biz.tools import plan_initial_knowledge_search
 from internal.conf.config import ServerConfig, SessionConfig
 from internal.server.middleware.auth import AuthMiddleware
 from internal.server.middleware.metrics import MetricsMiddleware, metrics_endpoint
@@ -599,6 +600,7 @@ class HTTPServer:
                 user_id=request.state.user_id,
                 allow_web=body.allow_web,
                 rerank=rag_service.select_rerank(body.rerank),
+                initial_search=plan_initial_knowledge_search(body.query, body.top_k, allow_web=body.allow_web),
                 user_urls=tuple(body.user_urls),
             )
 
@@ -628,6 +630,7 @@ class HTTPServer:
                 if kid != kb_id:
                     await self._knowledge_base_service.get_knowledge_base(kid, user_id=request.state.user_id)
             rerank = rag_service.select_rerank(body.rerank)
+            initial_search = plan_initial_knowledge_search(body.query, body.top_k, allow_web=body.allow_web)
 
             async def event_generator():
                 # 转发同一次问答的进度和最终结果，结束后发送 SSE 结束标记。
@@ -636,7 +639,7 @@ class HTTPServer:
                         query=body.query, knowledge_base_ids=allowed, top_k=body.top_k,
                         temperature=body.temperature, max_tokens=body.max_tokens,
                         user_id=request.state.user_id, allow_web=body.allow_web, rerank=rerank,
-                        user_urls=tuple(body.user_urls),
+                        user_urls=tuple(body.user_urls), initial_search=initial_search,
                     )) as events:
                         async for event in events:
                             yield format_sse_data(event)

@@ -52,11 +52,23 @@ class ToolArguments(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
+_KNOWLEDGE_SEARCH_QUERY_LIMIT = 512
+
+
 # 定义知识库检索工具的输入格式，并在执行前校验模型提交的参数。
 class KnowledgeSearchArguments(ToolArguments):
-    query: str = Field(min_length=1, max_length=512, pattern=r"\S", description="知识库检索子问题")
+    query: str = Field(min_length=1, max_length=_KNOWLEDGE_SEARCH_QUERY_LIMIT, pattern=r"\S", description="知识库检索子问题")
     # 本次请求的结果数量；执行时还会受会话 search_top_k 上限约束。
     top_k: int = Field(default=5, ge=1, le=10)
+
+
+def plan_initial_knowledge_search(query: str, top_k: int, *, allow_web: bool) -> ToolCall | None:
+    """仅知识库且问题能直接作为检索子问题时，预先安排一次搜索。"""
+    text = query.strip()
+    if allow_web or not 0 < len(text) <= _KNOWLEDGE_SEARCH_QUERY_LIMIT:
+        return None
+    arguments = KnowledgeSearchArguments(query=text, top_k=top_k)
+    return ToolCall("call_program_initial_knowledge_search", "knowledge_base_search", arguments.model_dump_json())
 
 
 # 网页工具通过已登记的编号选择网页，实际网址由服务器查找。
