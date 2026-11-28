@@ -15,7 +15,7 @@ const emit = defineEmits<{ submit: [question: QuestionRequest] }>()
 
 const knowledge = useKnowledgeStore()
 const selectedRerank = computed({
-  get: () => rerank.value ?? knowledge.rerankDefault,
+  get: () => knowledge.rerankAvailable && (rerank.value ?? knowledge.rerankDefault),
   set: (enabled: boolean) => { rerank.value = enabled },
 })
 const magnetic = useMagnetic(0.16)
@@ -37,7 +37,7 @@ function submit() {
     query: text,
     kbIds: [...scope.value],
     allowWeb: allowWeb.value,
-    rerank: knowledge.rerankAvailable && selectedRerank.value,
+    rerank: selectedRerank.value,
   })
 }
 </script>
@@ -88,11 +88,12 @@ function submit() {
         <input v-model="allowWeb" type="checkbox" />
         允许联网
       </label>
-      <span v-if="allowWeb">仅外发必要公开关键词</span>
-      <label v-if="knowledge.rerankAvailable" class="inline-flex items-center gap-1.5" title="对召回资料重新排序，关闭可缩短等待时间">
-        <input v-model="selectedRerank" type="checkbox" />
-        重排
+      <label class="inline-flex items-center gap-1.5" title="对召回资料重新排序，关闭可缩短等待时间">
+        <input v-model="selectedRerank" type="checkbox" :disabled="!knowledge.rerankAvailable" />
+        Rerank 重排
+        <span v-if="!knowledge.rerankAvailable" class="opacity-70">{{ knowledge.loading ? '检测中' : '不可用' }}</span>
       </label>
+      <span v-if="allowWeb">仅外发必要公开关键词</span>
       <span v-if="scopeError" role="status">{{ scopeError }}</span>
     </div>
   </form>
