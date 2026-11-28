@@ -61,7 +61,24 @@ export function renderMarkdown(src: string): string {
   return DOMPurify.sanitize(excerptMd.render(src))
 }
 
-const answerMd = new MarkdownIt({ html: false, linkify: true })
+const shellLanguages = new Set(['bash', 'sh', 'shell', 'zsh'])
+const shellStepLabel = /^([ \t]*)(#[ \t]+)(\S.*)$/
+// 仅为单行命令示例排版，避免把 heredoc 或多行字符串中的内容当作步骤说明。
+const singleLineShell = /^(?:[^"'`\\<]|\\.|'[^']*'|"(?:[^"\\]|\\.)*"|<(?!<))*$/
+
+function highlightAnswerCode(code: string, language: string): string {
+  const escape = md.utils.escapeHtml
+  if (!shellLanguages.has(language.toLowerCase())) return escape(code)
+
+  const lines = code.split('\n')
+  if (!lines.every(line => shellStepLabel.test(line) || singleLineShell.test(line))) return escape(code)
+
+  return lines.map(line => escape(line).replace(shellStepLabel,
+    '$1<span class="answer-code-comment"><span class="answer-code-comment-marker" aria-hidden="true">$2</span>$3</span>',
+  )).join('\n')
+}
+
+const answerMd = new MarkdownIt({ html: false, linkify: true, highlight: highlightAnswerCode })
 answerMd.renderer.rules.text = (tokens, index, _options, env) => {
   const text = tokens[index].content
   const escape = answerMd.utils.escapeHtml

@@ -422,14 +422,30 @@ async function copyAnswer() {
 .rag-answer :deep(li) { margin: 0.2rem 0; }
 .rag-answer :deep(p) { margin: 0.5rem 0; }
 .rag-answer :deep(code) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: #9fe8ff;
+}
+.rag-answer :deep(:not(pre) > code) {
   background: rgba(12, 24, 60, 0.8);
   border: 1px solid rgba(128, 158, 255, 0.16);
   border-radius: 5px;
   padding: 0.05rem 0.35rem;
   font-size: 0.85em;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: #9fe8ff;
 }
+.rag-answer :deep(pre) {
+  max-width: 100%;
+  margin: 0.75rem 0;
+  padding: 0.75rem 0.9rem;
+  overflow-x: auto;
+  background: rgba(12, 24, 60, 0.8);
+  border: 1px solid rgba(128, 158, 255, 0.16);
+  border-radius: 8px;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+.rag-answer :deep(pre code) { font-size: inherit; }
+.rag-answer :deep(.answer-code-comment) { color: #b1c0e1; }
+.rag-answer :deep(.answer-code-comment-marker) { font-size: 0; }
 .rag-answer :deep(strong) {
   font-weight: 650;
   color: #e6ecff;
