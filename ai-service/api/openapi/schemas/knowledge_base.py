@@ -72,3 +72,4 @@ class KnowledgeBaseListResponse(BaseModel):
     knowledge_bases: list[KnowledgeBaseResponse] = Field(description="知识库列表")
     total: int = Field(description="总数")
     rag_rerank_available: bool = Field(default=False, description="当前问答服务是否支持重排")
+    rag_rerank_default: bool = Field(default=False, description="新问答默认是否开启重排")

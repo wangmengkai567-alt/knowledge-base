@@ -393,7 +393,9 @@ class HTTPServer:
             """返回当前用户的知识库及计数；列表前补齐目录，目录为空时创建默认库。"""
             user_id = request.state.user_id
             result = await kb_service.list_knowledge_bases(user_id=user_id)
-            result.rag_rerank_available = self._rag_service is not None and self._rag_service.rerank_available
+            if self._rag_service is not None:
+                result.rag_rerank_available = self._rag_service.rerank_available
+                result.rag_rerank_default = self._rag_service.rerank_default
             return result
 
         @router.post("", response_model=KnowledgeBaseResponse, status_code=201)

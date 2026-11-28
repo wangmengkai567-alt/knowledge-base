@@ -7,6 +7,7 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
   const kbs = ref<KnowledgeBase[]>([])
   const loading = ref(false)
   const rerankAvailable = ref(false)
+  const rerankDefault = ref(false)
 
   /**
    * 加载知识库列表。名称/计数均来自后端 GET /knowledge/bases，
@@ -23,6 +24,7 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
         const catalog = await knowledgeApi.list()
         kbs.value = catalog.kbs
         rerankAvailable.value = catalog.rerankAvailable
+        rerankDefault.value = catalog.rerankDefault
       } finally {
         loading.value = false
         loadPromise = null
@@ -53,5 +55,5 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
     return kbs.value.find((k) => k.kbId === id)?.name || `知识库#${id}`
   }
 
-  return { kbs, loading, rerankAvailable, load, create, update, remove, getKbName }
+  return { kbs, loading, rerankAvailable, rerankDefault, load, create, update, remove, getKbName }
 })

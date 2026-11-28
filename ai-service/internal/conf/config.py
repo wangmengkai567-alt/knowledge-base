@@ -305,6 +305,7 @@ class RAGConfig(BaseSettings):
         default=False,
         description="是否启用 Reranker 重排序",
     )
+    rerank_default: bool = Field(default=True, description="已启用重排时，默认对新问答使用重排")
     min_relevance: float = Field(
         default=0.0,
         ge=0.0,

@@ -87,11 +87,13 @@ def response_dto(run: AnswerRun) -> RAGQueryResponse:
 # 对外提供同步和流式问答，统一保存执行记录并管理过期记录的清理任务。
 class RAGService:
     def __init__(
-        self, rag_biz: RAGBiz, run_store: LocalAnswerRunStore, *, rerank_available: bool = False,
+        self, rag_biz: RAGBiz, run_store: LocalAnswerRunStore, *,
+        rerank_available: bool = False, rerank_default: bool = True,
     ) -> None:
         """注入问答编排业务和本地运行快照存储，初始化后台清理任务引用。"""
         self._rag_biz = rag_biz
         self.rerank_available = rerank_available
+        self.rerank_default = rerank_available and rerank_default
         self._store = run_store
         self._janitor: asyncio.Task | None = None
 
@@ -104,7 +106,7 @@ class RAGService:
                 reason="RERANK_UNAVAILABLE",
                 message="当前问答服务未启用重排",
             )
-        return self.rerank_available if requested is None else requested
+        return self.rerank_default if requested is None else requested
 
     async def start(self) -> None:
         await asyncio.to_thread(self._store.cleanup)

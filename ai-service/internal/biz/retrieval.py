@@ -9,6 +9,7 @@ RetrievalBiz 负责：
 from __future__ import annotations
 
 import asyncio
+from itertools import islice, zip_longest
 from typing import TYPE_CHECKING
 
 import structlog
@@ -27,6 +28,8 @@ logger = structlog.get_logger()
 _RERANK_CANDIDATE_CAP = 64    # 请求候选数量的上限，限制每个查询变体的检索规模。
 _RERANK_CANDIDATE_FLOOR = 32  # 请求候选数量的下限，避免 top_k 较小时只检索少量分块。
 # 下限仅约束请求数量；符合条件的分块不足时，检索器实际返回的数量可以少于 32。
+# 问答最多选 50 个知识库，每库前两名均可进入单次重排，剩余位置按同样顺序分配。
+_CROSS_BASE_RERANK_LIMIT = 100
 
 if TYPE_CHECKING:
     from internal.biz.entity import EmbeddingResult
@@ -162,9 +165,9 @@ class RetrievalBiz:
             if embedding_task is None:
                 embedding_task = asyncio.create_task(self._embed_query(plan))
             vectors = (await embedding_task).vectors
-            return await self._retrieve_from_base(
-                query, plan, vectors, knowledge_base_id, document_ids, top_k, rerank=rerank,
-                apply_threshold=apply_threshold, dedupe_by_document=dedupe_by_document,
+            return await self._collect_candidates(
+                plan, vectors, knowledge_base_id, document_ids, top_k,
+                dedupe_by_document=dedupe_by_document,
             )
 
         tasks = [asyncio.create_task(retrieve_base(kid)) for kid in dict.fromkeys(knowledge_base_ids)]
@@ -175,19 +178,40 @@ class RetrievalBiz:
                 if not task.done():
                     task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-        return [hit for batch in batches for hit in batch]
+        batches = [batch for batch in batches if batch]
+        if not rerank or not batches:
+            return [hit for batch in batches for hit in batch[:top_k]]
 
-    async def _retrieve_from_base(
+        if len(tasks) == 1:
+            candidates = batches[0]
+        else:
+            # 先为每个库选入一条，再逐轮选入下一名；已耗尽的库让出剩余位置。
+            ranked_rounds = zip_longest(*batches)
+            candidates = list(islice(
+                (hit for row in ranked_rounds for hit in row if hit is not None),
+                _CROSS_BASE_RERANK_LIMIT,
+            ))
+
+        assert self._reranker is not None  # 初始化与调用入口已校验重排可用性。
+        with measure_latency("rerank"):
+            ranked = await self._reranker.rerank(plan.rerank_query or plan.original, candidates)
+        if apply_threshold and self._min_relevance > 0:
+            ranked = select_materials(plan.original, ranked, self._min_relevance)
+
+        # 按各库原有顺序展开，供跨库结果层按分数和来源多样性分配 top_k。
+        by_base: dict[int, list[RetrievalResult]] = {batch[0].knowledge_base_id: [] for batch in batches}
+        for hit in ranked:
+            by_base[hit.knowledge_base_id].append(hit)
+        return [hit for batch in by_base.values() for hit in batch[:top_k]]
+
+    async def _collect_candidates(
         self,
-        query: str,
         plan: QueryPlan,
         vectors: list[list[float]],
         knowledge_base_id: int,
         document_ids: list[int],
         top_k: int,
         *,
-        rerank: bool,
-        apply_threshold: bool,
         dedupe_by_document: bool,
     ) -> list[RetrievalResult]:
         # 根据查询计划执行检索，返回分块 ID 和各路检索分数。
@@ -256,47 +280,7 @@ class RetrievalBiz:
                     doc_best[r.document_id] = r
             candidates = sorted(doc_best.values(), key=lambda x: x.score, reverse=True)
 
-        # 6. 开启重排时，为当前候选逐项计算问题相关性分数。
-        # top_k=None 表示此处不截取前 top_k 项：先执行下方筛选，再从保留结果中取 top_k 项。
-        if rerank and candidates:
-            candidates = await self._maybe_rerank(
-                plan.rerank_query or plan.original,
-                candidates,
-                top_k=None,
-            )
-
-        # 7. 根据重排分数和问题关键词筛选结果，具体规则由 select_materials 调用 apply_relevance_gate 执行。
-        # 关键词由 query_english_terms 从问题中提取（英文或数字，去除停用词）；文件名和分块正文均参与匹配。
-        # 问题没有这类关键词：仅保留分数 >= min_relevance 的结果。
-        # 问题有这类关键词：分数 >= min_relevance 时至少匹配一个词；分数低于阈值时须匹配全部词。
-        # 未满足对应条件的结果被移除；apply_threshold=False 或阈值为 0 时不执行此筛选。
-        if rerank and apply_threshold and self._min_relevance > 0:
-            logger.info(
-                "retrieval_candidates_before_gate",
-                knowledge_base_id=knowledge_base_id,
-                count=len(candidates),
-                files=[item.document_filename for item in candidates[:20]],
-            )
-            candidates = select_materials(
-                plan.original,
-                candidates,
-                self._min_relevance,
-            )
-
-        results = candidates[:top_k]
-
-        logger.info(
-            "retrieval_completed",
-            knowledge_base_id=knowledge_base_id,
-            query_length=len(query),
-            reranked=rerank,
-            dedupe_by_document=dedupe_by_document,
-            result_count=len(results),
-            query_variants=len(plan.variants),
-            lexical=plan.lexical,
-        )
-
-        return results
+        return candidates
 
     async def _embed_query(self, plan: QueryPlan) -> EmbeddingResult:
         with measure_latency("embedding"):
@@ -354,13 +338,3 @@ class RetrievalBiz:
         return [RetrievedChunk(cid, score, "rrf", method,
                                [*traces[cid], SourceScore("rrf", score, method)])
                 for cid, score in fused]
-
-    async def _maybe_rerank(
-        self,
-        query: str,
-        candidates: list[RetrievalResult],
-        top_k: int | None = None,
-    ) -> list[RetrievalResult]:
-        """重排失败直接向调用方报告，不混用原始候选与重排分。"""
-        with measure_latency("rerank"):
-            return await self._reranker.rerank(query=query, results=candidates, top_k=top_k)

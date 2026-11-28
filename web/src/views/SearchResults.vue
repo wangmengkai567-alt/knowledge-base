@@ -29,7 +29,7 @@ const { loading, restoring, restoreError, viewingSaved, submitted, allHits, answ
 const draftQuery = ref('')
 const draftKbIds = ref<number[]>([])
 const draftAllowWeb = ref(false)
-const draftRerank = ref(true)
+const draftRerank = ref<boolean | null>(null)
 const docScope = ref<'all' | 'related'>('related')
 const viewMode = ref<'list' | 'grid'>('list')
 
@@ -56,7 +56,7 @@ watch(() => route.query, async (params) => {
   draftQuery.value = query
   draftKbIds.value = typeof params.kbIds === 'string' ? params.kbIds.split(',').map(Number) : []
   draftAllowWeb.value = false
-  draftRerank.value = true
+  draftRerank.value = null
 
   if (savedRunId) {
     const question = await restore(savedRunId)
@@ -64,7 +64,7 @@ watch(() => route.query, async (params) => {
         draftQuery.value === query && !draftKbIds.value.length && !draftAllowWeb.value) {
       draftQuery.value = question.query
       draftKbIds.value = [...question.kbIds]
-      if (draftRerank.value && question.rerank !== undefined) draftRerank.value = question.rerank
+      if (draftRerank.value === null && question.rerank !== undefined) draftRerank.value = question.rerank
     }
     return
   }
@@ -73,7 +73,7 @@ watch(() => route.query, async (params) => {
   if (request?.question.query === query) {
     draftKbIds.value = [...request.question.kbIds]
     draftAllowWeb.value = request.question.allowWeb
-    draftRerank.value = request.question.rerank ?? true
+    draftRerank.value = request.question.rerank ?? null
     void ask(request.question, request.submittedAt)
   }
 }, { immediate: true })

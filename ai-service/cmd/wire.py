@@ -315,6 +315,7 @@ def create_app() -> FastAPI:
         rag_biz=rag_biz,
         run_store=LocalAnswerRunStore(Path(__file__).resolve().parents[1] / "data" / "answer-runs"),
         rerank_available=settings.rag.rerank_enabled,
+        rerank_default=settings.rag.rerank_default,
     )
 
     # ── 请求限流器：限制一个统计窗口内的请求次数 ──

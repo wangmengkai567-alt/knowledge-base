@@ -27,7 +27,7 @@ const handoff = useQuestionHandoffStore()
 const heroQuery = ref('')
 const kbIds = ref<number[]>([])
 const allowWeb = ref(false)
-const rerank = ref(true)
+const rerank = ref<boolean | null>(null)
 
 const hotSearches = ['微服务架构', 'OOM 排查', 'API 网关', '数据分析', '代码评审规范', 'RAG 检索']
 const displayName = computed(
