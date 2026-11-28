@@ -1,19 +1,25 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onBeforeUnmount, onMounted } from 'vue'
 import AppHeader from './AppHeader.vue'
 import AppSidebar from './AppSidebar.vue'
+import FluidField from '@/components/Visual/FluidField.vue'
 import ParticleField from '@/components/Visual/ParticleField.vue'
+import { startFieldPointer } from '@/hooks/useFieldPointer'
 import { useUserStore } from '@/stores/user'
 
 const user = useUserStore()
+let stopPointer: (() => void) | undefined
 
 onMounted(() => {
+  stopPointer = startFieldPointer()
   user.fetchMe()
 })
+onBeforeUnmount(() => stopPointer?.())
 </script>
 
 <template>
   <div class="app-shell">
+    <FluidField />
     <ParticleField />
     <AppHeader />
     <div class="app-shell__body">
@@ -38,7 +44,7 @@ onMounted(() => {
   flex-direction: column;
   background: transparent;
 }
-.app-shell > :not(.particle-field) {
+.app-shell > :not(.particle-field):not(.fluid-field) {
   position: relative;
   z-index: 1;
 }

@@ -256,7 +256,7 @@ const emptyMessage = computed(() => {
 .qa-page__agent {
   position: relative;
   display: flex;
-  width: 190px;
+  width: 230px;
   height: 82px;
   flex-shrink: 0;
   align-items: flex-end;
@@ -286,6 +286,7 @@ const emptyMessage = computed(() => {
   color: #e6ecff;
   font-size: 12px;
   font-weight: 650;
+  white-space: nowrap;
 }
 .qa-page__agent-tag i {
   width: 7px;
@@ -295,7 +296,7 @@ const emptyMessage = computed(() => {
   box-shadow: 0 0 10px rgba(0, 200, 255, 0.9);
   animation: pulse-dot 1.6s ease-in-out infinite;
 }
-.qa-page__agent-tag small { color: #94a3b8; font-size: 11px; font-weight: 500; }
+.qa-page__agent-tag small { color: #94a3b8; font-size: 11px; font-weight: 500; white-space: nowrap; }
 @media (max-width: 900px) { .qa-page__agent { display: none; } }
 .qa-page__stack {
   display: flex;

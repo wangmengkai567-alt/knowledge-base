@@ -6,11 +6,13 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useKnowledgeStore } from '@/stores/knowledge'
 import KnowledgeCard from '@/components/Knowledge/KnowledgeCard.vue'
 import PageHeader from '@/components/Common/PageHeader.vue'
-import HoloDocument from '@/components/Visual/HoloDocument.vue'
+import KnowledgeUniverse from '@/components/Visual/KnowledgeUniverse.vue'
 import { usePointerGlow } from '@/hooks/usePointerGlow'
+import { usePagePointer } from '@/hooks/useMouseMotion'
 import type { KnowledgeBase, KnowledgeBasePayload } from '@/types'
 
 const { onMove, onLeave } = usePointerGlow()
+const { root: pointerRoot, onMove: onPageMove } = usePagePointer()
 const router = useRouter()
 const knowledge = useKnowledgeStore()
 
@@ -100,18 +102,25 @@ knowledge.load()
 </script>
 
 <template>
-  <div class="page-shell">
+  <div ref="pointerRoot" class="page-shell" @pointermove="onPageMove">
     <PageHeader title="知识库" :subtitle="`共 ${knowledge.kbs.length} 个知识库，点击卡片进入文档`">
       <el-button type="primary" :icon="Plus" @click="openCreate">新建知识库</el-button>
     </PageHeader>
 
     <div class="kb-deco glow-card" @pointermove="onMove" @pointerleave="onLeave">
       <div class="kb-deco__copy">
-        <p class="kb-deco__eyebrow">KNOWLEDGE SPACE</p>
+        <p class="kb-deco__eyebrow"><i />KNOWLEDGE SPACE</p>
         <h3>让每一份知识，都成为可检索的星光</h3>
         <p>上传文档、构建索引，用自然语言与你的知识库对话。</p>
+        <div class="kb-deco__meta">
+          <span><i class="is-live" /> 数据脉络实时同步</span>
+          <span><i /> 向量 · 关键词双索引</span>
+          <span><i /> 神经网络持续学习</span>
+        </div>
       </div>
-      <HoloDocument compact />
+      <div class="kb-deco__visual">
+        <KnowledgeUniverse />
+      </div>
     </div>
 
     <div
@@ -182,18 +191,18 @@ knowledge.load()
   --my: 40%;
   position: relative;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  min-height: 150px;
+  align-items: stretch;
+  gap: 12px;
+  min-height: 300px;
   margin-bottom: 18px;
-  padding: 18px 26px;
+  padding: 22px 28px;
   overflow: hidden;
-  border-radius: 20px;
-  border: 1px solid var(--line);
+  border-radius: 24px;
+  border: 1px solid rgba(140, 175, 255, 0.24);
   background:
-    radial-gradient(ellipse 60% 140% at 88% 20%, rgba(0, 200, 255, 0.14), transparent 60%),
-    linear-gradient(120deg, rgba(22, 34, 88, 0.72), rgba(10, 20, 52, 0.58));
+    radial-gradient(ellipse 45% 120% at 88% 0%, rgba(0, 200, 255, 0.16), transparent 62%),
+    radial-gradient(ellipse 32% 90% at 58% 100%, rgba(168, 85, 247, 0.14), transparent 66%),
+    linear-gradient(120deg, rgba(18, 32, 86, 0.82), rgba(8, 18, 48, 0.7));
   backdrop-filter: blur(16px);
 }
 .kb-deco::before {
@@ -201,34 +210,91 @@ knowledge.load()
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: radial-gradient(320px circle at var(--mx) var(--my), rgba(140, 130, 255, 0.16), transparent 66%);
+  background:
+    radial-gradient(340px circle at var(--mx) var(--my), rgba(140, 130, 255, 0.18), transparent 68%),
+    repeating-linear-gradient(120deg, transparent 0 120px, rgba(120, 160, 255, 0.03) 120px 122px);
   opacity: 0;
-  transition: opacity 300ms ease;
+  transition: opacity 380ms ease;
 }
 .kb-deco:hover::before { opacity: 1; }
-.kb-deco__copy { position: relative; z-index: 1; min-width: 0; }
+.kb-deco::after {
+  content: '';
+  position: absolute;
+  left: -20%;
+  bottom: -60%;
+  width: 90%;
+  height: 110%;
+  pointer-events: none;
+  background: radial-gradient(ellipse, rgba(0, 200, 255, 0.12), transparent 62%);
+  filter: blur(36px);
+  animation: deco-breathe 10s ease-in-out infinite;
+}
+.kb-deco__copy {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  width: 40%;
+  max-width: 420px;
+  min-width: 0;
+  flex-direction: column;
+  justify-content: center;
+}
 .kb-deco__eyebrow {
-  margin: 0 0 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
   font-size: 10px;
   font-weight: 700;
-  letter-spacing: 0.24em;
+  letter-spacing: 0.26em;
   color: #7ca8ff;
+}
+.kb-deco__eyebrow i,
+.kb-deco__meta i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #00c8ff;
+  box-shadow: 0 0 10px rgba(0, 200, 255, 0.8);
+  animation: dot-pulse 2.6s ease-in-out infinite;
 }
 .kb-deco h3 {
   margin: 0;
-  font-size: 19px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-size: clamp(20px, 2vw, 27px);
+  font-weight: 750;
+  letter-spacing: -0.03em;
+  line-height: 1.3;
   color: #f1f5ff;
+  text-shadow: 0 0 28px rgba(102, 85, 255, 0.3);
 }
-.kb-deco__copy > p:last-child {
-  margin: 8px 0 0;
-  font-size: 12px;
-  color: #94a3b8;
+.kb-deco__copy > p:not(.kb-deco__eyebrow) {
+  margin: 12px 0 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #a8b6d8;
 }
-.kb-deco :deep(.holo-stage) { flex-shrink: 0; }
+.kb-deco__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-top: 22px;
+  font-size: 11px;
+  color: #7f90b8;
+}
+.kb-deco__meta span { display: inline-flex; align-items: center; gap: 6px; }
+.kb-deco__meta i { width: 4px; height: 4px; background: #8b7dff; box-shadow: 0 0 8px rgba(139, 125, 255, 0.7); }
+.kb-deco__meta i.is-live { background: #10b981; box-shadow: 0 0 8px rgba(16, 185, 129, 0.8); }
+.kb-deco__visual { position: relative; z-index: 1; width: 60%; min-width: 0; }
+@keyframes deco-breathe { 0%, 100% { opacity: 0.45; transform: translateX(0); } 50% { opacity: 0.9; transform: translateX(8%); } }
+@keyframes dot-pulse { 0%, 100% { opacity: 0.4; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1.2); } }
+@media (max-width: 1100px) {
+  .kb-deco__visual { width: 54%; }
+  .kb-deco__copy { width: 46%; }
+}
 @media (max-width: 900px) {
-  .kb-deco :deep(.holo-stage) { display: none; }
-  .kb-deco { min-height: 110px; }
+  .kb-deco { min-height: 150px; padding: 18px 20px; }
+  .kb-deco__visual { display: none; }
+  .kb-deco__copy { width: 100%; max-width: none; }
+  .kb-deco__meta { margin-top: 14px; }
 }
 </style>

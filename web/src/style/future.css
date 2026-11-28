@@ -450,7 +450,7 @@ p, span, small, li, dt, dd, time {
 
 /* ---------- Home / Hero ---------- */
 .hero-banner {
-  min-height: 232px;
+  min-height: 310px;
   padding: 28px 30px 24px;
   border-radius: 26px;
   border: 1px solid rgba(150, 140, 255, 0.26) !important;
@@ -1151,11 +1151,10 @@ html.low-motion .grid-wave { display: none !important; }
   overflow: hidden;
 }
 .docs-art .holo-stage {
-  transform: scale(0.62);
   transform-origin: center;
 }
 @media (max-width: 900px) {
-  .docs-art .holo-stage { transform: scale(0.45); }
+  .docs-art .holo-stage { zoom: 0.3; }
 }
 
 /* ================================================================
@@ -1462,9 +1461,9 @@ html[data-theme='light'] {
   --line: rgba(99, 102, 241, 0.18);
   --line-strong: rgba(99, 102, 241, 0.34);
   --text: #162044;
-  --text-2: #3b4a72;
-  --text-3: #64748b;
-  --text-4: #94a3b8;
+  --text-2: #334155;
+  --text-3: #52627d;
+  --text-4: #71809c;
   --glass-bg: rgba(255, 255, 255, 0.82);
   --glass-chrome: rgba(255, 255, 255, 0.92);
   --glass-border: rgba(99, 102, 241, 0.22);
@@ -1495,8 +1494,8 @@ html[data-theme='light'] .text-ink-800 { color: #162044 !important; }
 html[data-theme='light'] .text-ink-700 { color: #334155 !important; }
 html[data-theme='light'] .text-ink-600 { color: #475569 !important; }
 html[data-theme='light'] .text-ink-500 { color: #64748b !important; }
-html[data-theme='light'] .text-ink-400 { color: #7c8aa5 !important; }
-html[data-theme='light'] .text-ink-300 { color: #94a3b8 !important; }
+html[data-theme='light'] .text-ink-400 { color: #64748b !important; }
+html[data-theme='light'] .text-ink-300 { color: #64748b !important; }
 html[data-theme='light'] .bg-ink-50\/60,
 html[data-theme='light'] .bg-ink-50\/40 { background-color: rgba(241, 245, 255, 0.8) !important; }
 
@@ -1781,3 +1780,112 @@ html[data-theme='light'] .qa-page__agent-tag {
   box-shadow: 0 10px 26px rgba(76, 90, 160, 0.12);
 }
 html[data-theme='light'] .qa-page__agent-tag small { color: #64748b !important; }
+
+/* AI Data Universe：亮色主题修正
+ * 流体层必须退出 screen 混合，否则浅色底会被整体洗白；
+ * 知识宇宙 Hero 需要独立的浅色玻璃表面与深色文字。 */
+html[data-theme='light'] .fluid-field {
+  opacity: 0.14 !important;
+  mix-blend-mode: normal !important;
+  filter: saturate(90%) !important;
+}
+html[data-theme='light'] .particle-field { opacity: 0.22 !important; }
+html[data-theme='light'] .kb-deco {
+  border-color: rgba(99, 102, 241, 0.2) !important;
+  background:
+    radial-gradient(ellipse 45% 120% at 88% 0%, rgba(0, 200, 255, 0.14), transparent 62%),
+    radial-gradient(ellipse 32% 90% at 58% 100%, rgba(168, 85, 247, 0.12), transparent 66%),
+    linear-gradient(120deg, rgba(255, 255, 255, 0.94), rgba(238, 243, 255, 0.88)) !important;
+  box-shadow: 0 12px 34px rgba(76, 90, 160, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
+}
+html[data-theme='light'] .kb-deco::before {
+  background:
+    radial-gradient(340px circle at var(--mx) var(--my), rgba(102, 85, 255, 0.1), transparent 68%),
+    repeating-linear-gradient(120deg, transparent 0 120px, rgba(99, 102, 241, 0.04) 120px 122px) !important;
+}
+html[data-theme='light'] .kb-deco::after {
+  background: radial-gradient(ellipse, rgba(0, 200, 255, 0.12), transparent 62%) !important;
+}
+html[data-theme='light'] .kb-deco__eyebrow { color: #5b48e8 !important; }
+html[data-theme='light'] .kb-deco h3 {
+  color: #162044 !important;
+  text-shadow: none !important;
+}
+html[data-theme='light'] .kb-deco__copy > p:not(.kb-deco__eyebrow) { color: #475569 !important; }
+html[data-theme='light'] .kb-deco__meta {
+  color: #64748b !important;
+}
+html[data-theme='light'] .kb-deco__meta i { background: #8b7dff !important; box-shadow: 0 0 8px rgba(102, 85, 255, 0.45) !important; }
+html[data-theme='light'] .kb-deco__meta i.is-live { background: #10b981 !important; box-shadow: 0 0 8px rgba(16, 185, 129, 0.5) !important; }
+html[data-theme='light'] .kb-deco .universe-node { box-shadow: 0 16px 34px rgba(76, 90, 160, 0.2), 0 0 22px rgba(102, 85, 255, 0.16) !important; }
+html[data-theme='light'] .hero-banner .text-white\/90,
+html[data-theme='light'] .hero-banner .text-white\/75,
+html[data-theme='light'] .hero-banner .text-white\/60,
+html[data-theme='light'] .hero-banner .text-ink-300,
+html[data-theme='light'] .hero-banner .text-ink-400 { color: #475569 !important; }
+html[data-theme='light'] .qa-page__head p,
+html[data-theme='light'] .page-subtitle { color: #52627d !important; }
+html[data-theme='light'] .qa-page__head h1 { color: #162044 !important; }
+
+/* 首页 Hero：根据视口收缩搜索区，避免和右侧知识宇宙重叠 */
+@media (min-width: 1401px) and (max-width: 1500px) {
+  .hero-banner > form { max-width: 620px !important; }
+}
+@media (min-width: 1201px) and (max-width: 1400px) {
+  .hero-banner > form { max-width: 540px !important; }
+}
+@media (min-width: 1101px) and (max-width: 1200px) {
+  .hero-banner > form { max-width: 480px !important; }
+}
+@media (min-width: 1501px) {
+  .hero-banner > form { max-width: 660px !important; }
+}
+html[data-theme='light'] .knowledge-core .core-panel {
+  border-color: rgba(99, 102, 241, 0.22) !important;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.92), rgba(232, 239, 255, 0.86)) !important;
+  box-shadow: 0 12px 28px rgba(76, 90, 160, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
+}
+html[data-theme='light'] .knowledge-core .core-panel__title { color: #1e293b !important; }
+html[data-theme='light'] .knowledge-core .core-panel__line,
+html[data-theme='light'] .knowledge-core .code-lines i { background: rgba(99, 102, 241, 0.28) !important; }
+html[data-theme='light'] .knowledge-core .file-chips b { background: rgba(99, 102, 241, 0.12) !important; color: #4338ca !important; }
+html[data-theme='light'] .knowledge-core .rag-flow i { background: rgba(99, 102, 241, 0.1) !important; color: #475569 !important; }
+
+/* 中央透明知识立方体 —— 亮色主题 */
+html[data-theme='light'] .knowledge-core .cube-face {
+  border-color: rgba(255, 255, 255, 0.95) !important;
+  background: linear-gradient(150deg, rgba(196, 232, 255, 0.55), rgba(212, 222, 255, 0.4) 48%, rgba(226, 212, 255, 0.5)) !important;
+  box-shadow: inset 0 0 26px rgba(255, 255, 255, 0.9), 0 0 18px rgba(120, 170, 255, 0.35) !important;
+}
+html[data-theme='light'] .knowledge-core .cube-sheet {
+  border-color: rgba(255, 255, 255, 0.95) !important;
+  background: linear-gradient(158deg, rgba(232, 244, 255, 0.9), rgba(214, 226, 255, 0.86) 55%, rgba(228, 216, 255, 0.86)) !important;
+  box-shadow: inset 0 0 18px rgba(255, 255, 255, 0.9) !important;
+}
+html[data-theme='light'] .knowledge-core .cube-sheet--1 {
+  border-color: #ffffff !important;
+  background: linear-gradient(158deg, #dceeff, #dfe2ff 52%, #e9dcff) !important;
+  box-shadow: 0 0 18px rgba(120, 170, 255, 0.4), inset 0 0 20px rgba(255, 255, 255, 0.9) !important;
+}
+html[data-theme='light'] .knowledge-core .sheet-title {
+  color: #16244a !important;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.95) !important;
+}
+html[data-theme='light'] .knowledge-core .sheet-lines i { background: linear-gradient(90deg, rgba(99, 122, 190, 0.6), rgba(140, 160, 215, 0.34)) !important; }
+html[data-theme='light'] .knowledge-core .sheet-glyph path { stroke: #3b4d80 !important; }
+html[data-theme='light'] .knowledge-core .sheet-glyph circle { fill: #2f4372 !important; }
+html[data-theme='light'] .knowledge-core .core-panel::before {
+  background: linear-gradient(var(--rim), transparent 55%, rgba(99, 102, 241, 0.16)) !important;
+}
+html[data-theme='light'] .knowledge-core .pedestal-drum {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(206, 224, 255, 0.9) 46%, rgba(190, 208, 250, 0.8)) !important;
+  box-shadow: inset 0 2px 10px rgba(255, 255, 255, 0.9), 0 0 22px rgba(120, 170, 255, 0.35) !important;
+}
+html[data-theme='light'] .knowledge-core .pedestal-top {
+  background: radial-gradient(ellipse at 50% 45%, #ffffff, rgba(224, 240, 255, 0.95) 46%, rgba(198, 216, 255, 0.9) 74%, rgba(184, 202, 248, 0.8)) !important;
+  border-color: #ffffff !important;
+  box-shadow: 0 0 20px rgba(120, 170, 255, 0.55), inset 0 0 14px rgba(255, 255, 255, 0.9) !important;
+}
+html[data-theme='light'] .knowledge-core .pedestal-ring { border-color: rgba(120, 150, 220, 0.4) !important; box-shadow: none !important; }
+html[data-theme='light'] .knowledge-core .globe-grid ellipse { stroke: rgba(120, 150, 220, 0.28) !important; }
+html[data-theme='light'] .knowledge-core .globe-links line { stroke: rgba(120, 150, 220, 0.5) !important; }

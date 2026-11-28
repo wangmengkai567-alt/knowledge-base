@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** 首页 Hero 全息装饰：悬浮文档 + 轨道光环 + 视差。 */
-import HoloDocument from './HoloDocument.vue'
+import HeroKnowledgeCore from './HeroKnowledgeCore.vue'
 </script>
 
 <template>
@@ -10,7 +10,7 @@ import HoloDocument from './HoloDocument.vue'
     <span class="hero-decor__streak hero-decor__streak--a" />
     <span class="hero-decor__streak hero-decor__streak--b" />
     <div class="hero-decor__stage" :style="{ transform: `translate3d(calc(var(--px, 0) * 26px), calc(var(--py, 0) * 18px), 0)` }">
-      <div class="hero-decor__holo-scale"><HoloDocument /></div>
+      <div class="hero-decor__holo-scale"><HeroKnowledgeCore /></div>
     </div>
     <span class="hero-decor__orb hero-decor__orb--a" />
     <span class="hero-decor__orb hero-decor__orb--b" />
@@ -91,13 +91,13 @@ import HoloDocument from './HoloDocument.vue'
 }
 .hero-decor__stage {
   position: absolute;
-  right: 3%;
+  right: 2%;
   top: 50%;
-  margin-top: -145px;
+  margin-top: -160px;
   transition: transform 180ms linear;
 }
 .hero-decor__holo-scale {
-  transform: scale(1.1);
+  transform: scale(0.9);
   transform-origin: center;
   filter: drop-shadow(0 0 26px rgba(102, 85, 255, 0.26));
 }
@@ -128,8 +128,22 @@ import HoloDocument from './HoloDocument.vue'
   0%, 100% { transform: translateY(0); opacity: 0.5; }
   50% { transform: translateY(-18px); opacity: 1; }
 }
+@media (min-width: 1401px) and (max-width: 1500px) {
+  .hero-decor__stage { right: -2%; }
+  .hero-decor__holo-scale { transform: scale(0.8); }
+}
+@media (min-width: 1201px) and (max-width: 1400px) {
+  .hero-decor__stage { right: -8%; }
+  .hero-decor__holo-scale { transform: scale(0.72); }
+}
+@media (min-width: 1101px) and (max-width: 1200px) {
+  .hero-decor__stage { right: -12%; opacity: 0.85; }
+  .hero-decor__holo-scale { transform: scale(0.62); }
+}
+@media (max-width: 1100px) {
+  .hero-decor__stage { display: none; }
+}
 @media (max-width: 900px) {
-  .hero-decor__stage { opacity: 0.4; right: -6%; }
   .hero-decor__grid { opacity: 0.4; }
 }
 </style>
