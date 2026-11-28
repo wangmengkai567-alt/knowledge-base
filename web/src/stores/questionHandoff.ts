@@ -5,7 +5,7 @@ import type { QuestionRequest } from '@/types'
 
 /** 首页提交的问答只交给结果页一次，刷新或返回时不会重新发送。 */
 export const useQuestionHandoffStore = defineStore('questionHandoff', () => {
-  const pending = shallowRef<QuestionRequest | null>(null)
+  const pending = shallowRef<{ question: QuestionRequest; submittedAt: number } | null>(null)
   const { currentRoute } = useRouter()
 
   watch(currentRoute, (_, from) => {

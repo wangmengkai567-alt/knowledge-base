@@ -1,4 +1,4 @@
-import { ref, shallowRef, reactive, watch, onUnmounted } from 'vue'
+import { ref, shallowRef, reactive, watch, onUnmounted, nextTick } from 'vue'
 import { isAxiosError } from 'axios'
 import { searchApi } from '@/api/search'
 import { useKnowledgeStore } from '@/stores/knowledge'
@@ -128,7 +128,7 @@ export function useSearch() {
     stopReason.value = 'user_cancelled'
     activeKey = ''
   }
-  async function run(question: QuestionRequest) {
+  async function run(question: QuestionRequest, submittedAt: number) {
     const text = question.query.trim()
     const kbIds = [...new Set(question.kbIds)].sort((a, b) => a - b)
     const { allowWeb } = question
@@ -145,6 +145,20 @@ export function useSearch() {
     submitted.value = { query: text, kbIds, allowWeb, kbNames: kbIds.map(knowledge.getKbName) }
     loading.value = true
     status.value = 'running'
+    let terminal: RunEvent | undefined
+    const recordLatency = (outcome: RunStatus | 'client_error') => {
+      const detail = {
+        run_id: runId.value,
+        status: outcome,
+        knowledge_base_count: kbIds.length,
+        server_ms: terminal?.elapsed_ms ?? null,
+        stages: terminal?.data.latency ?? null,
+      }
+      // 等待 Vue 更新最终答案或错误提示的 DOM，再读取浏览器端耗时。
+      void nextTick(() => {
+        if (isActive()) performance.measure('rag-answer-rendered', { start: submittedAt, detail })
+      })
+    }
     try {
       const result = await searchApi.ragSummaryStream(kbIds[0], text, 8, (message) => {
         // 排队中的回调也必须属于当前请求和登录会话。
@@ -154,6 +168,7 @@ export function useSearch() {
           events.value.push(message.event)
           if (message.directory) webDirectory.value = message.directory
           if (message.event.kind === 'run_finished') {
+            terminal = message.event
             status.value = message.event.data.status as RunStatus
             stopReason.value = String(message.event.data.stop_reason)
             explorationStopReason.value = String(message.event.data.exploration_stop_reason)
@@ -167,6 +182,7 @@ export function useSearch() {
           // 过程事件只展示进度与资料，最终 result 到达后才更新完整答案与用量。
           showResult(message.result)
           generatedAt.value = new Date().toISOString()
+          recordLatency(message.result.status)
         }
       }, signal, kbIds, allowWeb)
       if (!isActive()) return
@@ -178,6 +194,7 @@ export function useSearch() {
       error.value = cause instanceof Error ? cause.message : '问答连接失败'
       answer.value = ''
       status.value = null
+      recordLatency('client_error')
     } finally {
       if (abort === controller) {
         loading.value = false

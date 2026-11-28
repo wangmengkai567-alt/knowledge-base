@@ -18,6 +18,7 @@ from internal.biz.ingestion_state import ingestion_status
 from internal.biz.materials import select_materials
 from internal.biz.query_plan import QueryPlan, plan_query
 from internal.biz.rrf import reciprocal_rank_fusion
+from internal.biz.run_timing import measure_latency
 from pkg.errors.base import RAGError
 
 logger = structlog.get_logger()
@@ -148,7 +149,8 @@ class RetrievalBiz:
         async def retrieve_base(knowledge_base_id: int) -> list[RetrievalResult]:
             nonlocal embedding_task
             # 各路召回在 top-k 前限定就绪文档，避免保留的旧索引耗尽候选。
-            documents = await self._document_repo.list_by_kb(knowledge_base_id)
+            with measure_latency("database"):
+                documents = await self._document_repo.list_by_kb(knowledge_base_id)
             document_ids = [
                 doc.id for doc in documents
                 if doc.id is not None and ingestion_status(doc.stages) == "ready"
@@ -158,7 +160,7 @@ class RetrievalBiz:
 
             # 首个有就绪文档的分支发起嵌入，其余分支等待同一任务。
             if embedding_task is None:
-                embedding_task = asyncio.create_task(self._embedding_provider.embed(plan.embed_texts))
+                embedding_task = asyncio.create_task(self._embed_query(plan))
             vectors = (await embedding_task).vectors
             return await self._retrieve_from_base(
                 query, plan, vectors, knowledge_base_id, document_ids, top_k,
@@ -188,13 +190,14 @@ class RetrievalBiz:
         dedupe_by_document: bool,
     ) -> list[RetrievalResult]:
         # 根据查询计划执行检索，返回分块 ID 和各路检索分数。
-        raw_results = await self._multi_retrieve(
-            plan=plan,
-            vectors=vectors,
-            top_k=top_k,
-            filter_metadata={"knowledge_base_id": knowledge_base_id},
-            document_ids=document_ids,
-        )
+        with measure_latency("recall"):
+            raw_results = await self._multi_retrieve(
+                plan=plan,
+                vectors=vectors,
+                top_k=top_k,
+                filter_metadata={"knowledge_base_id": knowledge_base_id},
+                document_ids=document_ids,
+            )
 
         if not raw_results:
             logger.info("no_retrieval_results", knowledge_base_id=knowledge_base_id)
@@ -202,13 +205,15 @@ class RetrievalBiz:
 
         # 3. 批量获取 chunk 详情
         chunk_ids = [item.chunk_id for item in raw_results]
-        chunks = await self._chunk_repo.get_by_ids(chunk_ids)
+        with measure_latency("database"):
+            chunks = await self._chunk_repo.get_by_ids(chunk_ids)
         # 按分块 ID 建立索引，供后面组装正文和来源信息。
         chunk_map = {c.id: c for c in chunks}
 
         # 4. 批量获取 document 详情
         doc_ids = list({c.document_id for c in chunks})
-        documents = await self._document_repo.get_by_ids(doc_ids)
+        with measure_latency("database"):
+            documents = await self._document_repo.get_by_ids(doc_ids)
         doc_map = {d.id: d for d in documents}
 
         # 5. 组装候选结果（不过早截断，保留全部候选供 Reranker 重排序）
@@ -292,6 +297,10 @@ class RetrievalBiz:
 
         return results
 
+    async def _embed_query(self, plan: QueryPlan) -> EmbeddingResult:
+        with measure_latency("embedding"):
+            return await self._embedding_provider.embed(plan.embed_texts)
+
     async def _multi_retrieve(
         self,
         plan: QueryPlan,
@@ -352,4 +361,5 @@ class RetrievalBiz:
         top_k: int | None = None,
     ) -> list[RetrievalResult]:
         """重排失败直接向调用方报告，不混用原始候选与重排分。"""
-        return await self._reranker.rerank(query=query, results=candidates, top_k=top_k)
+        with measure_latency("rerank"):
+            return await self._reranker.rerank(query=query, results=candidates, top_k=top_k)

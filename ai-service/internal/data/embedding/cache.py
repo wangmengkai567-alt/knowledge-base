@@ -9,6 +9,7 @@ import structlog
 
 from internal.biz.entity import EmbeddingResult, EmbeddingUsage
 from internal.biz.repo import EmbeddingProvider
+from internal.biz.run_timing import measure_latency
 
 logger = structlog.get_logger()
 
@@ -46,7 +47,8 @@ class CachedEmbeddingProvider(EmbeddingProvider):
     # 先复用缓存中的向量，只向上游请求尚未缓存的短查询。
     async def embed(self, texts: list[str]) -> EmbeddingResult:
         if not texts or not _looks_like_queries(texts):
-            return await self._inner.embed(texts)
+            with measure_latency("embedding_provider"):
+                return await self._inner.embed(texts)
 
         vectors: list[list[float] | None] = [None] * len(texts)
         missing_idx: list[int] = []
@@ -77,10 +79,11 @@ class CachedEmbeddingProvider(EmbeddingProvider):
                 unique_index[text] = len(unique_texts)
                 unique_texts.append(text)
 
-        result = await self._inner.embed(unique_texts)
+        with measure_latency("embedding_provider"):
+            result = await self._inner.embed(unique_texts)
         # 网络请求在锁外执行，避免其他查询等待整个模型请求结束。
         async with self._lock:
-            for text, vector in zip(unique_texts, result.vectors):
+            for text, vector in zip(unique_texts, result.vectors, strict=False):
                 self._put_locked(text, vector)
 
         for index in missing_idx:

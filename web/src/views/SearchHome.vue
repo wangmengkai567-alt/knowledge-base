@@ -39,7 +39,7 @@ onMounted(() => {
 
 async function ask(question: QuestionRequest) {
   if (handoff.pending) return
-  handoff.pending = question
+  handoff.pending = { question, submittedAt: performance.now() }
   try {
     const failure = await router.push({ name: 'search', query: { q: question.query } })
     if (failure || router.currentRoute.value.name !== 'search') handoff.take()

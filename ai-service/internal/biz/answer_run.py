@@ -9,6 +9,8 @@ from time import monotonic
 from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
+from internal.biz.run_timing import RunTiming
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -130,6 +132,7 @@ class AnswerRun:
     web_directory: list[WebEntry] = field(default_factory=list)
     web_pages: dict[str, WebPage] = field(default_factory=dict)
     evidence_selection: dict | None = None
+    timing: RunTiming = field(default_factory=RunTiming, repr=False)
     events: list[RunEvent] = field(default_factory=list)
     on_event: Callable[[AnswerRun, RunEvent], None] | None = field(default=None, repr=False)
 
@@ -224,4 +227,4 @@ class AnswerRun:
         self.usage.final_reserved_tokens = 0
         self.status, self.stop_reason, self.error_code = status, reason, error_code
         self.emit("run_finished", status=status, stop_reason=reason, error_code=error_code,
-                  exploration_stop_reason=self.exploration_stop_reason)
+                  exploration_stop_reason=self.exploration_stop_reason, latency=self.timing.summary())

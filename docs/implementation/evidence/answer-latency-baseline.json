@@ -1,0 +1,894 @@
+{
+  "overall": {
+    "browser": {
+      "samples": 8,
+      "p50_ms": 18118.1,
+      "p95_ms": 29982
+    },
+    "server": {
+      "samples": 8,
+      "p50_ms": 17125,
+      "p95_ms": 28452
+    },
+    "status_counts": {
+      "completed": 4,
+      "insufficient": 4
+    },
+    "timeout_rate": 0.0,
+    "expected_results": 8,
+    "stages": {
+      "citation_check": {
+        "samples": 8,
+        "p50_ms": 32,
+        "p95_ms": 126
+      },
+      "database": {
+        "samples": 8,
+        "p50_ms": 281,
+        "p95_ms": 14656
+      },
+      "embedding": {
+        "samples": 8,
+        "p50_ms": 1328,
+        "p95_ms": 3593
+      },
+      "embedding_provider": {
+        "samples": 6,
+        "p50_ms": 2329,
+        "p95_ms": 3593
+      },
+      "exploration_model": {
+        "samples": 8,
+        "p50_ms": 2578,
+        "p95_ms": 4406
+      },
+      "final_model": {
+        "samples": 8,
+        "p50_ms": 2125,
+        "p95_ms": 2797
+      },
+      "initial_model": {
+        "samples": 8,
+        "p50_ms": 1953,
+        "p95_ms": 2500
+      },
+      "recall": {
+        "samples": 8,
+        "p50_ms": 141,
+        "p95_ms": 3782
+      },
+      "rerank": {
+        "samples": 8,
+        "p50_ms": 5030,
+        "p95_ms": 14797
+      },
+      "tool_execution": {
+        "samples": 8,
+        "p50_ms": 8905,
+        "p95_ms": 18140
+      }
+    }
+  },
+  "by_cache": {
+    "cold": {
+      "browser": {
+        "samples": 4,
+        "p50_ms": 18118.1,
+        "p95_ms": 29982
+      },
+      "server": {
+        "samples": 4,
+        "p50_ms": 17125,
+        "p95_ms": 28452
+      },
+      "status_counts": {
+        "completed": 2,
+        "insufficient": 2
+      },
+      "timeout_rate": 0.0,
+      "expected_results": 4,
+      "stages": {
+        "citation_check": {
+          "samples": 4,
+          "p50_ms": 32,
+          "p95_ms": 110
+        },
+        "database": {
+          "samples": 4,
+          "p50_ms": 281,
+          "p95_ms": 14656
+        },
+        "embedding": {
+          "samples": 4,
+          "p50_ms": 2782,
+          "p95_ms": 3593
+        },
+        "embedding_provider": {
+          "samples": 4,
+          "p50_ms": 2782,
+          "p95_ms": 3593
+        },
+        "exploration_model": {
+          "samples": 4,
+          "p50_ms": 2344,
+          "p95_ms": 4406
+        },
+        "final_model": {
+          "samples": 4,
+          "p50_ms": 1938,
+          "p95_ms": 2797
+        },
+        "initial_model": {
+          "samples": 4,
+          "p50_ms": 1875,
+          "p95_ms": 2500
+        },
+        "recall": {
+          "samples": 4,
+          "p50_ms": 141,
+          "p95_ms": 1578
+        },
+        "rerank": {
+          "samples": 4,
+          "p50_ms": 5030,
+          "p95_ms": 14797
+        },
+        "tool_execution": {
+          "samples": 4,
+          "p50_ms": 8905,
+          "p95_ms": 18140
+        }
+      }
+    },
+    "warm": {
+      "browser": {
+        "samples": 4,
+        "p50_ms": 15289.9,
+        "p95_ms": 24649.1
+      },
+      "server": {
+        "samples": 4,
+        "p50_ms": 14593,
+        "p95_ms": 23281
+      },
+      "status_counts": {
+        "completed": 2,
+        "insufficient": 2
+      },
+      "timeout_rate": 0.0,
+      "expected_results": 4,
+      "stages": {
+        "citation_check": {
+          "samples": 4,
+          "p50_ms": 31,
+          "p95_ms": 126
+        },
+        "database": {
+          "samples": 4,
+          "p50_ms": 249,
+          "p95_ms": 13174
+        },
+        "embedding": {
+          "samples": 4,
+          "p50_ms": 0,
+          "p95_ms": 2329
+        },
+        "embedding_provider": {
+          "samples": 2,
+          "p50_ms": 1265,
+          "p95_ms": 2329
+        },
+        "exploration_model": {
+          "samples": 4,
+          "p50_ms": 2578,
+          "p95_ms": 3952
+        },
+        "final_model": {
+          "samples": 4,
+          "p50_ms": 2125,
+          "p95_ms": 2765
+        },
+        "initial_model": {
+          "samples": 4,
+          "p50_ms": 2000,
+          "p95_ms": 2453
+        },
+        "recall": {
+          "samples": 4,
+          "p50_ms": 124,
+          "p95_ms": 3782
+        },
+        "rerank": {
+          "samples": 4,
+          "p50_ms": 3531,
+          "p95_ms": 14218
+        },
+        "tool_execution": {
+          "samples": 4,
+          "p50_ms": 6156,
+          "p95_ms": 15875
+        }
+      }
+    }
+  },
+  "by_case": {
+    "single_answer": {
+      "browser": {
+        "samples": 2,
+        "p50_ms": 8769.6,
+        "p95_ms": 9551.3
+      },
+      "server": {
+        "samples": 2,
+        "p50_ms": 7936,
+        "p95_ms": 9000
+      },
+      "status_counts": {
+        "completed": 2
+      },
+      "timeout_rate": 0.0,
+      "expected_results": 2,
+      "stages": {
+        "citation_check": {
+          "samples": 2,
+          "p50_ms": 30,
+          "p95_ms": 32
+        },
+        "database": {
+          "samples": 2,
+          "p50_ms": 108,
+          "p95_ms": 125
+        },
+        "embedding": {
+          "samples": 2,
+          "p50_ms": 0,
+          "p95_ms": 1328
+        },
+        "embedding_provider": {
+          "samples": 1,
+          "p50_ms": 1328,
+          "p95_ms": 1328
+        },
+        "exploration_model": {
+          "samples": 2,
+          "p50_ms": 1906,
+          "p95_ms": 1922
+        },
+        "final_model": {
+          "samples": 2,
+          "p50_ms": 2188,
+          "p95_ms": 2359
+        },
+        "initial_model": {
+          "samples": 2,
+          "p50_ms": 1875,
+          "p95_ms": 2234
+        },
+        "recall": {
+          "samples": 2,
+          "p50_ms": 47,
+          "p95_ms": 47
+        },
+        "rerank": {
+          "samples": 2,
+          "p50_ms": 1125,
+          "p95_ms": 1265
+        },
+        "tool_execution": {
+          "samples": 2,
+          "p50_ms": 1359,
+          "p95_ms": 2563
+        }
+      }
+    },
+    "six_answer": {
+      "browser": {
+        "samples": 2,
+        "p50_ms": 24649.1,
+        "p95_ms": 29982
+      },
+      "server": {
+        "samples": 2,
+        "p50_ms": 23281,
+        "p95_ms": 28452
+      },
+      "status_counts": {
+        "completed": 2
+      },
+      "timeout_rate": 0.0,
+      "expected_results": 2,
+      "stages": {
+        "citation_check": {
+          "samples": 2,
+          "p50_ms": 93,
+          "p95_ms": 126
+        },
+        "database": {
+          "samples": 2,
+          "p50_ms": 11313,
+          "p95_ms": 14656
+        },
+        "embedding": {
+          "samples": 2,
+          "p50_ms": 0,
+          "p95_ms": 2782
+        },
+        "embedding_provider": {
+          "samples": 1,
+          "p50_ms": 2782,
+          "p95_ms": 2782
+        },
+        "exploration_model": {
+          "samples": 2,
+          "p50_ms": 3922,
+          "p95_ms": 4406
+        },
+        "final_model": {
+          "samples": 2,
+          "p50_ms": 2765,
+          "p95_ms": 2797
+        },
+        "initial_model": {
+          "samples": 2,
+          "p50_ms": 2453,
+          "p95_ms": 2500
+        },
+        "recall": {
+          "samples": 2,
+          "p50_ms": 124,
+          "p95_ms": 1578
+        },
+        "rerank": {
+          "samples": 2,
+          "p50_ms": 13251,
+          "p95_ms": 14797
+        },
+        "tool_execution": {
+          "samples": 2,
+          "p50_ms": 13609,
+          "p95_ms": 18140
+        }
+      }
+    },
+    "single_insufficient": {
+      "browser": {
+        "samples": 2,
+        "p50_ms": 15289.9,
+        "p95_ms": 18118.1
+      },
+      "server": {
+        "samples": 2,
+        "p50_ms": 14593,
+        "p95_ms": 17125
+      },
+      "status_counts": {
+        "insufficient": 2
+      },
+      "timeout_rate": 0.0,
+      "expected_results": 2,
+      "stages": {
+        "citation_check": {
+          "samples": 2,
+          "p50_ms": 31,
+          "p95_ms": 31
+        },
+        "database": {
+          "samples": 2,
+          "p50_ms": 249,
+          "p95_ms": 281
+        },
+        "embedding": {
+          "samples": 2,
+          "p50_ms": 2329,
+          "p95_ms": 3593
+        },
+        "embedding_provider": {
+          "samples": 2,
+          "p50_ms": 2329,
+          "p95_ms": 3593
+        },
+        "exploration_model": {
+          "samples": 2,
+          "p50_ms": 3952,
+          "p95_ms": 4000
+        },
+        "final_model": {
+          "samples": 2,
+          "p50_ms": 1938,
+          "p95_ms": 2125
+        },
+        "initial_model": {
+          "samples": 2,
+          "p50_ms": 1953,
+          "p95_ms": 2000
+        },
+        "recall": {
+          "samples": 2,
+          "p50_ms": 141,
+          "p95_ms": 156
+        },
+        "rerank": {
+          "samples": 2,
+          "p50_ms": 3531,
+          "p95_ms": 5030
+        },
+        "tool_execution": {
+          "samples": 2,
+          "p50_ms": 6156,
+          "p95_ms": 8905
+        }
+      }
+    },
+    "six_insufficient": {
+      "browser": {
+        "samples": 2,
+        "p50_ms": 22803.9,
+        "p95_ms": 22957.2
+      },
+      "server": {
+        "samples": 2,
+        "p50_ms": 22375,
+        "p95_ms": 22375
+      },
+      "status_counts": {
+        "insufficient": 2
+      },
+      "timeout_rate": 0.0,
+      "expected_results": 2,
+      "stages": {
+        "citation_check": {
+          "samples": 2,
+          "p50_ms": 94,
+          "p95_ms": 110
+        },
+        "database": {
+          "samples": 2,
+          "p50_ms": 13174,
+          "p95_ms": 13250
+        },
+        "embedding": {
+          "samples": 2,
+          "p50_ms": 1265,
+          "p95_ms": 2813
+        },
+        "embedding_provider": {
+          "samples": 2,
+          "p50_ms": 1265,
+          "p95_ms": 2813
+        },
+        "exploration_model": {
+          "samples": 2,
+          "p50_ms": 2344,
+          "p95_ms": 2578
+        },
+        "final_model": {
+          "samples": 2,
+          "p50_ms": 1797,
+          "p95_ms": 1906
+        },
+        "initial_model": {
+          "samples": 2,
+          "p50_ms": 1734,
+          "p95_ms": 1828
+        },
+        "recall": {
+          "samples": 2,
+          "p50_ms": 141,
+          "p95_ms": 3782
+        },
+        "rerank": {
+          "samples": 2,
+          "p50_ms": 12968,
+          "p95_ms": 14218
+        },
+        "tool_execution": {
+          "samples": 2,
+          "p50_ms": 15875,
+          "p95_ms": 16124
+        }
+      }
+    }
+  },
+  "samples": [
+    {
+      "case_id": "single_answer",
+      "cache": "cold",
+      "duration_ms": 9551.3,
+      "status": "completed",
+      "knowledge_base_count": 1,
+      "server_ms": 9000,
+      "stages": {
+        "database": {
+          "elapsed_ms": 125,
+          "calls": 9
+        },
+        "initial_model": {
+          "elapsed_ms": 1875,
+          "calls": 1
+        },
+        "tool_execution": {
+          "elapsed_ms": 2563,
+          "calls": 2
+        },
+        "embedding": {
+          "elapsed_ms": 1328,
+          "calls": 1
+        },
+        "embedding_provider": {
+          "elapsed_ms": 1328,
+          "calls": 1
+        },
+        "recall": {
+          "elapsed_ms": 47,
+          "calls": 1
+        },
+        "rerank": {
+          "elapsed_ms": 1125,
+          "calls": 1
+        },
+        "exploration_model": {
+          "elapsed_ms": 1906,
+          "calls": 1
+        },
+        "citation_check": {
+          "elapsed_ms": 32,
+          "calls": 2
+        },
+        "final_model": {
+          "elapsed_ms": 2359,
+          "calls": 1
+        }
+      },
+      "expected_result": true
+    },
+    {
+      "case_id": "single_answer",
+      "cache": "warm",
+      "duration_ms": 8769.6,
+      "status": "completed",
+      "knowledge_base_count": 1,
+      "server_ms": 7936,
+      "stages": {
+        "database": {
+          "elapsed_ms": 108,
+          "calls": 9
+        },
+        "initial_model": {
+          "elapsed_ms": 2234,
+          "calls": 1
+        },
+        "tool_execution": {
+          "elapsed_ms": 1359,
+          "calls": 2
+        },
+        "embedding": {
+          "elapsed_ms": 0,
+          "calls": 1
+        },
+        "recall": {
+          "elapsed_ms": 47,
+          "calls": 1
+        },
+        "rerank": {
+          "elapsed_ms": 1265,
+          "calls": 1
+        },
+        "exploration_model": {
+          "elapsed_ms": 1922,
+          "calls": 1
+        },
+        "citation_check": {
+          "elapsed_ms": 30,
+          "calls": 2
+        },
+        "final_model": {
+          "elapsed_ms": 2188,
+          "calls": 1
+        }
+      },
+      "expected_result": true
+    },
+    {
+      "case_id": "six_answer",
+      "cache": "cold",
+      "duration_ms": 29982,
+      "status": "completed",
+      "knowledge_base_count": 6,
+      "server_ms": 28452,
+      "stages": {
+        "database": {
+          "elapsed_ms": 14656,
+          "calls": 84
+        },
+        "initial_model": {
+          "elapsed_ms": 2500,
+          "calls": 1
+        },
+        "tool_execution": {
+          "elapsed_ms": 18140,
+          "calls": 3
+        },
+        "embedding": {
+          "elapsed_ms": 2782,
+          "calls": 2
+        },
+        "embedding_provider": {
+          "elapsed_ms": 2782,
+          "calls": 2
+        },
+        "recall": {
+          "elapsed_ms": 1578,
+          "calls": 12
+        },
+        "rerank": {
+          "elapsed_ms": 14797,
+          "calls": 12
+        },
+        "exploration_model": {
+          "elapsed_ms": 4406,
+          "calls": 2
+        },
+        "citation_check": {
+          "elapsed_ms": 93,
+          "calls": 2
+        },
+        "final_model": {
+          "elapsed_ms": 2797,
+          "calls": 1
+        }
+      },
+      "expected_result": true
+    },
+    {
+      "case_id": "six_answer",
+      "cache": "warm",
+      "duration_ms": 24649.1,
+      "status": "completed",
+      "knowledge_base_count": 6,
+      "server_ms": 23281,
+      "stages": {
+        "database": {
+          "elapsed_ms": 11313,
+          "calls": 84
+        },
+        "initial_model": {
+          "elapsed_ms": 2453,
+          "calls": 1
+        },
+        "tool_execution": {
+          "elapsed_ms": 13609,
+          "calls": 3
+        },
+        "embedding": {
+          "elapsed_ms": 0,
+          "calls": 2
+        },
+        "recall": {
+          "elapsed_ms": 124,
+          "calls": 12
+        },
+        "rerank": {
+          "elapsed_ms": 13251,
+          "calls": 12
+        },
+        "exploration_model": {
+          "elapsed_ms": 3922,
+          "calls": 2
+        },
+        "citation_check": {
+          "elapsed_ms": 126,
+          "calls": 2
+        },
+        "final_model": {
+          "elapsed_ms": 2765,
+          "calls": 1
+        }
+      },
+      "expected_result": true
+    },
+    {
+      "case_id": "single_insufficient",
+      "cache": "cold",
+      "duration_ms": 18118.1,
+      "status": "insufficient",
+      "knowledge_base_count": 1,
+      "server_ms": 17125,
+      "stages": {
+        "database": {
+          "elapsed_ms": 281,
+          "calls": 20
+        },
+        "initial_model": {
+          "elapsed_ms": 1953,
+          "calls": 1
+        },
+        "tool_execution": {
+          "elapsed_ms": 8905,
+          "calls": 3
+        },
+        "embedding": {
+          "elapsed_ms": 3593,
+          "calls": 3
+        },
+        "embedding_provider": {
+          "elapsed_ms": 3593,
+          "calls": 3
+        },
+        "recall": {
+          "elapsed_ms": 141,
+          "calls": 3
+        },
+        "rerank": {
+          "elapsed_ms": 5030,
+          "calls": 3
+        },
+        "exploration_model": {
+          "elapsed_ms": 4000,
+          "calls": 2
+        },
+        "citation_check": {
+          "elapsed_ms": 31,
+          "calls": 2
+        },
+        "final_model": {
+          "elapsed_ms": 1938,
+          "calls": 1
+        }
+      },
+      "expected_result": true
+    },
+    {
+      "case_id": "single_insufficient",
+      "cache": "warm",
+      "duration_ms": 15289.9,
+      "status": "insufficient",
+      "knowledge_base_count": 1,
+      "server_ms": 14593,
+      "stages": {
+        "database": {
+          "elapsed_ms": 249,
+          "calls": 20
+        },
+        "initial_model": {
+          "elapsed_ms": 2000,
+          "calls": 1
+        },
+        "tool_execution": {
+          "elapsed_ms": 6156,
+          "calls": 3
+        },
+        "embedding": {
+          "elapsed_ms": 2329,
+          "calls": 3
+        },
+        "recall": {
+          "elapsed_ms": 156,
+          "calls": 3
+        },
+        "rerank": {
+          "elapsed_ms": 3531,
+          "calls": 3
+        },
+        "exploration_model": {
+          "elapsed_ms": 3952,
+          "calls": 2
+        },
+        "embedding_provider": {
+          "elapsed_ms": 2329,
+          "calls": 2
+        },
+        "citation_check": {
+          "elapsed_ms": 31,
+          "calls": 2
+        },
+        "final_model": {
+          "elapsed_ms": 2125,
+          "calls": 1
+        }
+      },
+      "expected_result": true
+    },
+    {
+      "case_id": "six_insufficient",
+      "cache": "cold",
+      "duration_ms": 22957.2,
+      "status": "insufficient",
+      "knowledge_base_count": 6,
+      "server_ms": 22375,
+      "stages": {
+        "database": {
+          "elapsed_ms": 13250,
+          "calls": 78
+        },
+        "initial_model": {
+          "elapsed_ms": 1828,
+          "calls": 1
+        },
+        "tool_execution": {
+          "elapsed_ms": 16124,
+          "calls": 2
+        },
+        "embedding": {
+          "elapsed_ms": 2813,
+          "calls": 2
+        },
+        "embedding_provider": {
+          "elapsed_ms": 2813,
+          "calls": 2
+        },
+        "recall": {
+          "elapsed_ms": 141,
+          "calls": 12
+        },
+        "rerank": {
+          "elapsed_ms": 12968,
+          "calls": 12
+        },
+        "exploration_model": {
+          "elapsed_ms": 2344,
+          "calls": 1
+        },
+        "citation_check": {
+          "elapsed_ms": 110,
+          "calls": 2
+        },
+        "final_model": {
+          "elapsed_ms": 1797,
+          "calls": 1
+        }
+      },
+      "expected_result": true
+    },
+    {
+      "case_id": "six_insufficient",
+      "cache": "warm",
+      "duration_ms": 22803.9,
+      "status": "insufficient",
+      "knowledge_base_count": 6,
+      "server_ms": 22375,
+      "stages": {
+        "database": {
+          "elapsed_ms": 13174,
+          "calls": 84
+        },
+        "initial_model": {
+          "elapsed_ms": 1734,
+          "calls": 1
+        },
+        "tool_execution": {
+          "elapsed_ms": 15875,
+          "calls": 2
+        },
+        "embedding": {
+          "elapsed_ms": 1265,
+          "calls": 2
+        },
+        "recall": {
+          "elapsed_ms": 3782,
+          "calls": 12
+        },
+        "rerank": {
+          "elapsed_ms": 14218,
+          "calls": 12
+        },
+        "exploration_model": {
+          "elapsed_ms": 2578,
+          "calls": 1
+        },
+        "embedding_provider": {
+          "elapsed_ms": 1265,
+          "calls": 1
+        },
+        "citation_check": {
+          "elapsed_ms": 94,
+          "calls": 2
+        },
+        "final_model": {
+          "elapsed_ms": 1906,
+          "calls": 1
+        }
+      },
+      "expected_result": true
+    }
+  ]
+}

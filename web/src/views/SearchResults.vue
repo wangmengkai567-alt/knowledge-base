@@ -36,9 +36,9 @@ onMounted(() => {
   if (!knowledge.kbs.length) void knowledge.load()
 })
 
-async function ask(question: QuestionRequest) {
+async function ask(question: QuestionRequest, submittedAt = performance.now()) {
   const currentQuery = route.query
-  const completedRunId = await run(question)
+  const completedRunId = await run(question, submittedAt)
   if (completedRunId && route.name === 'search' && route.query === currentQuery && runId.value === completedRunId) {
     await router.replace({ name: 'search', query: { runId: completedRunId } })
   }
@@ -67,10 +67,10 @@ watch(() => route.query, async (params) => {
   }
 
   if (viewingSaved.value || restoring.value || restoreError.value) clear()
-  if (request?.query === query) {
-    draftKbIds.value = [...request.kbIds]
-    draftAllowWeb.value = request.allowWeb
-    void ask(request)
+  if (request?.question.query === query) {
+    draftKbIds.value = [...request.question.kbIds]
+    draftAllowWeb.value = request.question.allowWeb
+    void ask(request.question, request.submittedAt)
   }
 }, { immediate: true })
 

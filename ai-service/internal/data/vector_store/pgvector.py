@@ -10,12 +10,16 @@ from __future__ import annotations
 
 import json
 import re
+from typing import TYPE_CHECKING
 
 import structlog
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
 
 from internal.biz.repo import VectorStore
+from internal.biz.run_timing import measure_latency
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncEngine
 
 logger = structlog.get_logger()
 
@@ -229,5 +233,6 @@ class PGVectorStore(VectorStore):
                 ORDER BY embedding <=> CAST(:query AS vector)
                 LIMIT :top_k
             """
-            result = await session.execute(text(sql), params)
-            return [(row.chunk_id, row.score) for row in result]
+            with measure_latency("database"):
+                result = await session.execute(text(sql), params)
+                return [(row.chunk_id, row.score) for row in result]

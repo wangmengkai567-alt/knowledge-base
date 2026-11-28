@@ -1,0 +1,87 @@
+{
+  "knowledge_bases": [
+    {
+      "name": "Atlas",
+      "filename": "atlas.md",
+      "content": "# Atlas 值班手册\n\nAtlas 服务的主备切换时限是 45 秒。切换完成后值班工程师核对健康探针并确认读写恢复。"
+    },
+    {
+      "name": "Boreal",
+      "filename": "boreal.md",
+      "content": "# Boreal 发布窗口\n\nBoreal 服务每周三发布。值班人员在发布窗口复核变更清单。"
+    },
+    {
+      "name": "Cedar",
+      "filename": "cedar.md",
+      "content": "# Cedar 审计规定\n\nCedar 服务的审计日志保存 90 天。达到保留期限后由仓储系统归档。"
+    },
+    {
+      "name": "Delta",
+      "filename": "delta.md",
+      "content": "# Delta 调度指南\n\nDelta 服务按队列优先级调度任务，监控页面展示等待情况。"
+    },
+    {
+      "name": "Ember",
+      "filename": "ember.md",
+      "content": "# Ember 数据校验\n\nEmber 服务使用校验和检查批次完整性，并记录失败原因。"
+    },
+    {
+      "name": "Fjord",
+      "filename": "fjord.md",
+      "content": "# Fjord 值班交接\n\nFjord 服务的日常交接记录包括告警摘要、升级联系人和未完成事项。"
+    }
+  ],
+  "cases": [
+    {
+      "id": "single_answer",
+      "knowledge_bases": [
+        "Atlas"
+      ],
+      "query": "Atlas 服务的主备切换时限是多少秒？",
+      "expected_status": "completed",
+      "expected_terms": [
+        "45"
+      ]
+    },
+    {
+      "id": "six_answer",
+      "knowledge_bases": [
+        "Atlas",
+        "Boreal",
+        "Cedar",
+        "Delta",
+        "Ember",
+        "Fjord"
+      ],
+      "query": "Atlas 的主备切换时限和 Cedar 的审计日志保存周期各是多少？",
+      "expected_status": "completed",
+      "expected_terms": [
+        "45",
+        "90"
+      ]
+    },
+    {
+      "id": "single_insufficient",
+      "knowledge_bases": [
+        "Atlas"
+      ],
+      "query": "Atlas 生产数据库应连接哪个端口？",
+      "expected_status": "insufficient",
+      "expected_terms": []
+    },
+    {
+      "id": "six_insufficient",
+      "knowledge_bases": [
+        "Atlas",
+        "Boreal",
+        "Cedar",
+        "Delta",
+        "Ember",
+        "Fjord"
+      ],
+      "query": "Iris 服务的生产数据库端口是什么？",
+      "expected_status": "insufficient",
+      "expected_terms": []
+    }
+  ]
+}

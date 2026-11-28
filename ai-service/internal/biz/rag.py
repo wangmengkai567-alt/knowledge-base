@@ -21,6 +21,7 @@ from internal.biz.materials import (
     pack_sources,
     question_parts,
 )
+from internal.biz.run_timing import active_run_timing, measure_latency
 from internal.biz.tool_types import (
     ANSWER_CONTRACT_VERSION,
     AnswerPayload,
@@ -191,6 +192,7 @@ class RAGBiz:
         # 主流程负责准备会话与提示消息，具体的取证、生成和发布交给 _loop。
         # 下方 except 把流程抛出的错误转换为问答终态；finish 的三个参数依次为
         # 状态类别、具体停止原因、错误码。已经结束的 run 不会被重复 finish 覆盖。
+        timing_token = active_run_timing.set(run.timing)
         try:
             if not 1 <= output_tokens <= self._budget.output_limit or not 1 <= top_k <= 10:
                 raise ToolError("INVALID_RUN_ARGUMENTS", "回答或检索数量预算无效")
@@ -274,6 +276,7 @@ class RAGBiz:
             logger.error("answer_run_unexpected_error", run_id=run.run_id, **unexpected_error_details(exc))
             run.finish("internal_error", "internal_error", "RUN_INTERNAL_ERROR")
         finally:
+            active_run_timing.reset(timing_token)
             # 正常结束、失败和取消都会执行这里，统一记录最终状态及已发生用量。
             # finally 只负责日志；取消后的清理和运行快照保存由上层 RAGService 负责。
             logger.info(
@@ -401,8 +404,9 @@ class RAGBiz:
             # 最终请求只使用当前有效原文，并由程序建立证据编号到来源位置的映射。
             catalog = []
             if final:
-                await self._model.executor.validate_sources(session, session.active_sources)
-                catalog = bind_catalog(request, session.active_sources, run.scope, run.run_id)
+                with measure_latency("citation_check"):
+                    await self._model.executor.validate_sources(session, session.active_sources)
+                    catalog = bind_catalog(request, session.active_sources, run.scope, run.run_id)
             self._check_active(run, session)
             details = {name: value for name, value in asdict(prepared.estimate).items() if name != "estimated_input_tokens"}
             # 发送前为本次输入和输出预留额度，并记录调用编号。
@@ -439,7 +443,8 @@ class RAGBiz:
             )
             try:
                 # 发送已准备的消息：取证阶段请求工具调用，最终阶段请求答案。
-                result = await self._model.request_action(prepared, session)
+                with measure_latency("final_model" if final else "initial_model" if call_number == 1 else "exploration_model"):
+                    result = await self._model.request_action(prepared, session)
             except BaseException as exc:
                 # 请求失败仍可能携带服务端用量；有报告则结算，无报告则记录未知，不计作零。
                 reported = exc.metadata.get("reported_usage") if isinstance(exc, APIError) else None
@@ -458,10 +463,11 @@ class RAGBiz:
                     run.finish("model_failed", "unexpected_tool_call", "INVALID_TOOL_RESPONSE")
                 else:
                     run.final_response = result.content
-                    await self._model.executor.validate_sources(session, session.active_sources)
-                    self._check_active(run, session)
-                    run.emit("evidence_sources_verified", phase="before_publish", evidence_count=len(run.evidence_catalog))
-                    self._publish(run, result)
+                    with measure_latency("citation_check"):
+                        await self._model.executor.validate_sources(session, session.active_sources)
+                        self._check_active(run, session)
+                        run.emit("evidence_sources_verified", phase="before_publish", evidence_count=len(run.evidence_catalog))
+                        self._publish(run, result)
                 return
             if not result.tool_calls:
                 run.finish("model_failed", "evidence_not_requested", "REQUIRED_TOOL_CALL_MISSING")
@@ -521,7 +527,8 @@ class RAGBiz:
                     call_key=key,
                 )
                 # 校验并执行模型提出的工具调用，取得资料或错误结果。
-                result_tool = await self._model.executor.execute(call, session)
+                with measure_latency("tool_execution"):
+                    result_tool = await self._model.executor.execute(call, session)
                 if call.name in ("web_search", "web_read"):
                     web_attempted = True
                 run.tool_results.append(result_tool)

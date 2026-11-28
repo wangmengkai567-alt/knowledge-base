@@ -23,6 +23,7 @@ from pydantic import (
 )
 
 from internal.biz.materials import AnswerSource, MaterialProcessor, WebSource, pack_sources
+from internal.biz.run_timing import measure_latency
 from internal.biz.tool_types import ToolCall, ToolError, ToolFailure, ToolResult, WebDiagnostic
 from internal.biz.web_access import normalize_public_url, validate_public_url
 from internal.biz.web_sources import WebRegistry
@@ -266,7 +267,8 @@ class ReadOnlyToolExecutor:
     async def _authorize(self, scope: ToolScope) -> None:
         """逐个核对 scope 内的知识库是否存在且归该用户所有；任一不符即拒绝本次访问。"""
         for kid in scope.knowledge_base_ids:
-            kb = await self._kb_repo.get_by_id(kid)
+            with measure_latency("database"):
+                kb = await self._kb_repo.get_by_id(kid)
             if kb is None or kb.owner_id != scope.user_id:
                 raise ToolError("KNOWLEDGE_BASE_FORBIDDEN", "所选知识库不存在或无访问权限")
 
