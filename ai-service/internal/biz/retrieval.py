@@ -29,6 +29,7 @@ _RERANK_CANDIDATE_FLOOR = 32  # 请求候选数量的下限，避免 top_k 较�
 # 下限仅约束请求数量；符合条件的分块不足时，检索器实际返回的数量可以少于 32。
 
 if TYPE_CHECKING:
+    from internal.biz.entity import EmbeddingResult
     from internal.biz.repo import ChunkRepo, DocumentRepo, EmbeddingProvider, Reranker, Retriever
 
 
@@ -71,18 +72,9 @@ class RetrievalBiz:
         self, query: str, knowledge_base_ids: list[int] | tuple[int, ...], top_k: int
     ) -> list[RetrievalResult]:
         """问答和只读工具共用跨库协调；任何分支失败都停止其余分支。"""
-        tasks = [asyncio.create_task(self.retrieve(
-            query=query, knowledge_base_id=kid, top_k=top_k,
-            apply_threshold=True, dedupe_by_document=False,
-        )) for kid in dict.fromkeys(knowledge_base_ids)]
-        try:
-            batches = await asyncio.gather(*tasks)
-        finally:
-            for task in tasks:
-                if not task.done():
-                    task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-        hits = [hit for batch in batches for hit in batch]
+        hits = await self._retrieve_from_bases(
+            query, knowledge_base_ids, top_k, apply_threshold=True, dedupe_by_document=False,
+        )
         # 只有同类型、同计算方式的分数可跨库比较，不能直接混排余弦分与 RRF 分。
         if len({(hit.score_type, hit.score_method) for hit in hits}) > 1:
             raise RAGError(reason="INCOMPARABLE_SCORES", message="不同类型的检索分不能混合排序")
@@ -115,13 +107,29 @@ class RetrievalBiz:
 
         流程：
         1. 规划 query：自然语言拆成语义变体 + BM25 主题词
-        2. 并行嵌入变体并多路召回，RRF 融合
+        2. 批量嵌入变体并并行召回，RRF 融合
         3. 批量获取 chunk / document 详情
         4. 组装 RetrievalResult 列表
         5. 可选：按 document_id 去重（搜索列表每篇文档只展示一次；
             RAG 必须关闭，否则长文档其余相关块进不了 LLM）
         6. 可选重排序（Reranker，整条链路只在这里排一次）
         """
+        return await self._retrieve_from_bases(
+            query, (knowledge_base_id,), top_k,
+            apply_threshold=apply_threshold, dedupe_by_document=dedupe_by_document,
+        )
+
+    async def _retrieve_from_bases(
+        self,
+        query: str,
+        knowledge_base_ids: list[int] | tuple[int, ...],
+        top_k: int,
+        *,
+        apply_threshold: bool,
+        dedupe_by_document: bool,
+    ) -> list[RetrievalResult]:
+        if not knowledge_base_ids:
+            return []
         if not query or not query.strip():
             logger.warning("empty_query_skip_retrieval")
             return []
@@ -135,21 +143,56 @@ class RetrievalBiz:
             logger.warning("empty_query_skip_retrieval")
             return []
 
-        # 各路召回在 top-k 前限定就绪文档，避免保留的旧索引耗尽候选。
-        documents = await self._document_repo.list_by_kb(knowledge_base_id)
-        document_ids = [
-            doc.id for doc in documents
-            if doc.id is not None and ingestion_status(doc.stages) == "ready"
-        ]
-        if not document_ids:
-            return []
+        embedding_task: asyncio.Task[EmbeddingResult] | None = None
 
-        filter_metadata = {"knowledge_base_id": knowledge_base_id}
+        async def retrieve_base(knowledge_base_id: int) -> list[RetrievalResult]:
+            nonlocal embedding_task
+            # 各路召回在 top-k 前限定就绪文档，避免保留的旧索引耗尽候选。
+            documents = await self._document_repo.list_by_kb(knowledge_base_id)
+            document_ids = [
+                doc.id for doc in documents
+                if doc.id is not None and ingestion_status(doc.stages) == "ready"
+            ]
+            if not document_ids:
+                return []
+
+            # 首个有就绪文档的分支发起嵌入，其余分支等待同一任务。
+            if embedding_task is None:
+                embedding_task = asyncio.create_task(self._embedding_provider.embed(plan.embed_texts))
+            vectors = (await embedding_task).vectors
+            return await self._retrieve_from_base(
+                query, plan, vectors, knowledge_base_id, document_ids, top_k,
+                apply_threshold=apply_threshold, dedupe_by_document=dedupe_by_document,
+            )
+
+        tasks = [asyncio.create_task(retrieve_base(kid)) for kid in dict.fromkeys(knowledge_base_ids)]
+        try:
+            batches = await asyncio.gather(*tasks)
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        return [hit for batch in batches for hit in batch]
+
+    async def _retrieve_from_base(
+        self,
+        query: str,
+        plan: QueryPlan,
+        vectors: list[list[float]],
+        knowledge_base_id: int,
+        document_ids: list[int],
+        top_k: int,
+        *,
+        apply_threshold: bool,
+        dedupe_by_document: bool,
+    ) -> list[RetrievalResult]:
         # 根据查询计划执行检索，返回分块 ID 和各路检索分数。
         raw_results = await self._multi_retrieve(
             plan=plan,
+            vectors=vectors,
             top_k=top_k,
-            filter_metadata=filter_metadata,
+            filter_metadata={"knowledge_base_id": knowledge_base_id},
             document_ids=document_ids,
         )
 
@@ -252,13 +295,13 @@ class RetrievalBiz:
     async def _multi_retrieve(
         self,
         plan: QueryPlan,
+        vectors: list[list[float]],
         top_k: int,
         filter_metadata: dict,
         document_ids: list[int],
     ) -> list[RetrievedChunk]:
-        """对查询变体做 embedding，并行检索，再用 RRF 融合。"""
-        embed_result = await self._embedding_provider.embed(plan.embed_texts)
-        if len(embed_result.vectors) != len(plan.embed_texts):
+        """用查询变体的向量并行检索，再用 RRF 融合。"""
+        if len(vectors) != len(plan.embed_texts):
             raise ValueError("embedding response count does not match query variants")
 
         # 例如 top_k=5 或 8 时请求 32 个候选，top_k=10 时请求 40 个候选。
@@ -273,7 +316,7 @@ class RetrievalBiz:
                 query_text=text,
                 keyword_query=plan.lexical,
             )
-            for text, vector in zip(plan.embed_texts, embed_result.vectors, strict=True)
+            for text, vector in zip(plan.embed_texts, vectors, strict=True)
         ]
         ranked_lists = await asyncio.gather(*tasks)
 
