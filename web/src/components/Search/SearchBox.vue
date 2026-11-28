@@ -10,6 +10,7 @@ withDefaults(defineProps<{ hero?: boolean; submitLabel?: string }>(), { submitLa
 const query = defineModel<string>({ required: true })
 const kbIds = defineModel<number[]>('kbIds', { required: true })
 const allowWeb = defineModel<boolean>('allowWeb', { required: true })
+const rerank = defineModel<boolean>('rerank', { required: true })
 const emit = defineEmits<{ submit: [question: QuestionRequest] }>()
 
 const knowledge = useKnowledgeStore()
@@ -28,7 +29,12 @@ const scopeError = computed(() => {
 function submit() {
   const text = query.value.trim()
   if (!text || scopeError.value) return
-  emit('submit', { query: text, kbIds: [...scope.value], allowWeb: allowWeb.value })
+  emit('submit', {
+    query: text,
+    kbIds: [...scope.value],
+    allowWeb: allowWeb.value,
+    rerank: knowledge.rerankAvailable && rerank.value,
+  })
 }
 </script>
 
@@ -79,6 +85,10 @@ function submit() {
         允许联网
       </label>
       <span v-if="allowWeb">仅外发必要公开关键词</span>
+      <label v-if="knowledge.rerankAvailable" class="inline-flex items-center gap-1.5" title="对召回资料重新排序，关闭可缩短等待时间">
+        <input v-model="rerank" type="checkbox" />
+        重排
+      </label>
       <span v-if="scopeError" role="status">{{ scopeError }}</span>
     </div>
   </form>

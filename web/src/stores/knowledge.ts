@@ -6,6 +6,7 @@ import type { KnowledgeBase, KnowledgeBasePayload } from '@/types'
 export const useKnowledgeStore = defineStore('knowledge', () => {
   const kbs = ref<KnowledgeBase[]>([])
   const loading = ref(false)
+  const rerankAvailable = ref(false)
 
   /**
    * 加载知识库列表。名称/计数均来自后端 GET /knowledge/bases，
@@ -19,7 +20,9 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
     loading.value = true
     loadPromise = (async () => {
       try {
-        kbs.value = await knowledgeApi.list()
+        const catalog = await knowledgeApi.list()
+        kbs.value = catalog.kbs
+        rerankAvailable.value = catalog.rerankAvailable
       } finally {
         loading.value = false
         loadPromise = null
@@ -50,5 +53,5 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
     return kbs.value.find((k) => k.kbId === id)?.name || `知识库#${id}`
   }
 
-  return { kbs, loading, load, create, update, remove, getKbName }
+  return { kbs, loading, rerankAvailable, load, create, update, remove, getKbName }
 })

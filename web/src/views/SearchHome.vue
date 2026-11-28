@@ -27,6 +27,7 @@ const handoff = useQuestionHandoffStore()
 const heroQuery = ref('')
 const kbIds = ref<number[]>([])
 const allowWeb = ref(false)
+const rerank = ref(true)
 
 const hotSearches = ['微服务架构', 'OOM 排查', 'API 网关', '数据分析', '代码评审规范', 'RAG 检索']
 const displayName = computed(
@@ -91,6 +92,7 @@ function onEdit() {
         v-model="heroQuery"
         v-model:kb-ids="kbIds"
         v-model:allow-web="allowWeb"
+        v-model:rerank="rerank"
         class="mt-5"
         hero
         submit-label="开始搜索"

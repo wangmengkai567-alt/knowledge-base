@@ -29,6 +29,7 @@ const { loading, restoring, restoreError, viewingSaved, submitted, allHits, answ
 const draftQuery = ref('')
 const draftKbIds = ref<number[]>([])
 const draftAllowWeb = ref(false)
+const draftRerank = ref(true)
 const docScope = ref<'all' | 'related'>('related')
 const viewMode = ref<'list' | 'grid'>('list')
 
@@ -55,6 +56,7 @@ watch(() => route.query, async (params) => {
   draftQuery.value = query
   draftKbIds.value = typeof params.kbIds === 'string' ? params.kbIds.split(',').map(Number) : []
   draftAllowWeb.value = false
+  draftRerank.value = true
 
   if (savedRunId) {
     const question = await restore(savedRunId)
@@ -62,6 +64,7 @@ watch(() => route.query, async (params) => {
         draftQuery.value === query && !draftKbIds.value.length && !draftAllowWeb.value) {
       draftQuery.value = question.query
       draftKbIds.value = [...question.kbIds]
+      if (draftRerank.value && question.rerank !== undefined) draftRerank.value = question.rerank
     }
     return
   }
@@ -70,6 +73,7 @@ watch(() => route.query, async (params) => {
   if (request?.question.query === query) {
     draftKbIds.value = [...request.question.kbIds]
     draftAllowWeb.value = request.question.allowWeb
+    draftRerank.value = request.question.rerank ?? true
     void ask(request.question, request.submittedAt)
   }
 }, { immediate: true })
@@ -128,6 +132,7 @@ const emptyMessage = computed(() => {
       v-model="draftQuery"
       v-model:kb-ids="draftKbIds"
       v-model:allow-web="draftAllowWeb"
+      v-model:rerank="draftRerank"
       :submit-label="viewingSaved ? '重新提问' : '提问'"
       @submit="ask"
     />
@@ -145,6 +150,10 @@ const emptyMessage = computed(() => {
         <div>
           <dt class="inline font-medium text-ink-700">联网权限</dt>
           <dd class="ml-2 inline text-ink-600">{{ submitted.allowWeb ? '已允许' : '未允许' }}</dd>
+        </div>
+        <div v-if="submitted.rerank !== undefined">
+          <dt class="inline font-medium text-ink-700">重排</dt>
+          <dd class="ml-2 inline text-ink-600">{{ submitted.rerank ? '已开启' : '已关闭' }}</dd>
         </div>
       </dl>
       <SummaryPanel

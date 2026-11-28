@@ -15,6 +15,9 @@ class RAGQueryRequest(BaseModel):
 
     query: str = Field(min_length=1, max_length=4000)
     allow_web: bool = Field(default=False, strict=True, description="用户明确开启后才允许联网")
+    rerank: Annotated[bool, Field(strict=True)] | None = Field(
+        default=None, description="本次知识库问答是否重排，省略时采用服务配置"
+    )
     user_urls: list[str] = Field(default_factory=list, max_length=3, description="用户明确提供的公开网址")
     top_k: int = Field(default=5, ge=1, le=10)
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
@@ -181,5 +184,6 @@ class SavedRAGRunResponse(BaseModel):
     query: str
     knowledge_base_ids: list[int]
     allow_web: bool
+    rerank: bool | None = None
     saved_at: str
     result: RAGQueryResponse

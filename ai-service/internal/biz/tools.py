@@ -161,6 +161,7 @@ class ToolSession:
     evidence_actions: int = 0
     finished: bool = False
     search_top_k: int = 10
+    rerank: bool | None = None
     question: str = ""
     active_sources: list[AnswerSource | WebSource] = field(default_factory=list)
     final_reserve_controls: dict[str, dict] = field(default_factory=dict)
@@ -433,6 +434,7 @@ class ReadOnlyToolExecutor:
             hits = await self._retrieval.retrieve_many(
                 arguments.query, session.scope.knowledge_base_ids,
                 min(arguments.top_k, session.search_top_k),
+                **({"rerank": session.rerank} if session.rerank is not None else {}),
             )
             sources: list[AnswerSource | WebSource] = list(await self._materials.prepare(hits))
             result = ToolResult(

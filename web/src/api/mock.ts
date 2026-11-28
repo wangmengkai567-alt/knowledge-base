@@ -358,6 +358,7 @@ function handle(ctx: Ctx): any {
     return {
       knowledge_bases: store.kbs.map(toBackendKb),
       total: store.kbs.length,
+      rag_rerank_available: true,
     }
   }
   if (pm === 'post' && path === 'knowledge/bases') {

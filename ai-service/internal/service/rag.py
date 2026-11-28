@@ -86,13 +86,26 @@ def response_dto(run: AnswerRun) -> RAGQueryResponse:
 
 # 对外提供同步和流式问答，统一保存执行记录并管理过期记录的清理任务。
 class RAGService:
-    def __init__(self, rag_biz: RAGBiz, run_store: LocalAnswerRunStore) -> None:
+    def __init__(
+        self, rag_biz: RAGBiz, run_store: LocalAnswerRunStore, *, rerank_available: bool = False,
+    ) -> None:
         """注入问答编排业务和本地运行快照存储，初始化后台清理任务引用。"""
         self._rag_biz = rag_biz
+        self.rerank_available = rerank_available
         self._store = run_store
         self._janitor: asyncio.Task | None = None
 
     # 启动时清理过期记录，再开启周期清理任务。
+    def select_rerank(self, requested: bool | None) -> bool:
+        """采用本次选择，显式开启时校验部署是否支持。"""
+        if requested is True and not self.rerank_available:
+            raise APIError(
+                code=ErrorCode.INVALID_REQUEST,
+                reason="RERANK_UNAVAILABLE",
+                message="当前问答服务未启用重排",
+            )
+        return self.rerank_available if requested is None else requested
+
     async def start(self) -> None:
         await asyncio.to_thread(self._store.cleanup)
         self._janitor = asyncio.create_task(self._clean_periodically())
@@ -146,7 +159,7 @@ class RAGService:
                         "token_limits": observed.token_limits,
                         "answer_contract_version": ANSWER_CONTRACT_VERSION,
                         "answer_claims": observed.answer_claims,
-                        "started_at": observed.started_at,
+                        "started_at": observed.started_at, "rerank": observed.rerank,
                         "scope": asdict(observed.scope), "limits": asdict(observed.limits),
                         "result": response_dto(observed).model_dump(),
                         "tool_results": [
@@ -189,6 +202,7 @@ class RAGService:
             query=snapshot["query"],
             knowledge_base_ids=scope["knowledge_base_ids"],
             allow_web=scope["allow_web"],
+            rerank=snapshot.get("rerank"),
             saved_at=snapshot["saved_at"],
             result=RAGQueryResponse.model_validate(result),
         )

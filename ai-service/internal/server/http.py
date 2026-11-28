@@ -391,7 +391,9 @@ class HTTPServer:
         async def list_knowledge_bases(request: Request) -> KnowledgeBaseListResponse:
             """返回当前用户的知识库及计数；列表前补齐目录，目录为空时创建默认库。"""
             user_id = request.state.user_id
-            return await kb_service.list_knowledge_bases(user_id=user_id)
+            result = await kb_service.list_knowledge_bases(user_id=user_id)
+            result.rag_rerank_available = self._rag_service is not None and self._rag_service.rerank_available
+            return result
 
         @router.post("", response_model=KnowledgeBaseResponse, status_code=201)
         async def create_knowledge_base(
@@ -596,6 +598,7 @@ class HTTPServer:
                 max_tokens=body.max_tokens,
                 user_id=request.state.user_id,
                 allow_web=body.allow_web,
+                rerank=rag_service.select_rerank(body.rerank),
                 user_urls=tuple(body.user_urls),
             )
 
@@ -624,13 +627,15 @@ class HTTPServer:
             for kid in allowed:
                 if kid != kb_id:
                     await self._knowledge_base_service.get_knowledge_base(kid, user_id=request.state.user_id)
+            rerank = rag_service.select_rerank(body.rerank)
+
             async def event_generator():
                 # 转发同一次问答的进度和最终结果，结束后发送 SSE 结束标记。
                 try:
                     async with aclosing(rag_service.query_stream(
                         query=body.query, knowledge_base_ids=allowed, top_k=body.top_k,
                         temperature=body.temperature, max_tokens=body.max_tokens,
-                        user_id=request.state.user_id, allow_web=body.allow_web,
+                        user_id=request.state.user_id, allow_web=body.allow_web, rerank=rerank,
                         user_urls=tuple(body.user_urls),
                     )) as events:
                         async for event in events:

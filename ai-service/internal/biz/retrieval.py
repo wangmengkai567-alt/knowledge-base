@@ -70,11 +70,15 @@ class RetrievalBiz:
         self._rrf_k = rrf_k
 
     async def retrieve_many(
-        self, query: str, knowledge_base_ids: list[int] | tuple[int, ...], top_k: int
+        self, query: str, knowledge_base_ids: list[int] | tuple[int, ...], top_k: int, *, rerank: bool | None = None
     ) -> list[RetrievalResult]:
         """问答和只读工具共用跨库协调；任何分支失败都停止其余分支。"""
+        if rerank is True and not self._rerank_enabled:
+            raise RAGError(reason="RERANK_UNAVAILABLE", message="当前问答服务未启用重排")
         hits = await self._retrieve_from_bases(
-            query, knowledge_base_ids, top_k, apply_threshold=True, dedupe_by_document=False,
+            query, knowledge_base_ids, top_k,
+            rerank=self._rerank_enabled if rerank is None else rerank,
+            apply_threshold=True, dedupe_by_document=False,
         )
         # 只有同类型、同计算方式的分数可跨库比较，不能直接混排余弦分与 RRF 分。
         if len({(hit.score_type, hit.score_method) for hit in hits}) > 1:
@@ -116,7 +120,7 @@ class RetrievalBiz:
         6. 可选重排序（Reranker，整条链路只在这里排一次）
         """
         return await self._retrieve_from_bases(
-            query, (knowledge_base_id,), top_k,
+            query, (knowledge_base_id,), top_k, rerank=self._rerank_enabled,
             apply_threshold=apply_threshold, dedupe_by_document=dedupe_by_document,
         )
 
@@ -126,6 +130,7 @@ class RetrievalBiz:
         knowledge_base_ids: list[int] | tuple[int, ...],
         top_k: int,
         *,
+        rerank: bool,
         apply_threshold: bool,
         dedupe_by_document: bool,
     ) -> list[RetrievalResult]:
@@ -163,7 +168,7 @@ class RetrievalBiz:
                 embedding_task = asyncio.create_task(self._embed_query(plan))
             vectors = (await embedding_task).vectors
             return await self._retrieve_from_base(
-                query, plan, vectors, knowledge_base_id, document_ids, top_k,
+                query, plan, vectors, knowledge_base_id, document_ids, top_k, rerank=rerank,
                 apply_threshold=apply_threshold, dedupe_by_document=dedupe_by_document,
             )
 
@@ -186,6 +191,7 @@ class RetrievalBiz:
         document_ids: list[int],
         top_k: int,
         *,
+        rerank: bool,
         apply_threshold: bool,
         dedupe_by_document: bool,
     ) -> list[RetrievalResult]:
@@ -257,7 +263,7 @@ class RetrievalBiz:
 
         # 6. 开启重排时，为当前候选逐项计算问题相关性分数。
         # top_k=None 表示此处不截取前 top_k 项：先执行下方筛选，再从保留结果中取 top_k 项。
-        if self._rerank_enabled and candidates:
+        if rerank and candidates:
             candidates = await self._maybe_rerank(
                 plan.rerank_query or plan.original,
                 candidates,
@@ -269,7 +275,7 @@ class RetrievalBiz:
         # 问题没有这类关键词：仅保留分数 >= min_relevance 的结果。
         # 问题有这类关键词：分数 >= min_relevance 时至少匹配一个词；分数低于阈值时须匹配全部词。
         # 未满足对应条件的结果被移除；apply_threshold=False 或阈值为 0 时不执行此筛选。
-        if apply_threshold and self._min_relevance > 0:
+        if rerank and apply_threshold and self._min_relevance > 0:
             logger.info(
                 "retrieval_candidates_before_gate",
                 knowledge_base_id=knowledge_base_id,
@@ -288,7 +294,7 @@ class RetrievalBiz:
             "retrieval_completed",
             knowledge_base_id=knowledge_base_id,
             query_length=len(query),
-            reranked=self._rerank_enabled,
+            reranked=rerank,
             dedupe_by_document=dedupe_by_document,
             result_count=len(results),
             query_variants=len(plan.variants),

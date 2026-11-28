@@ -125,6 +125,7 @@ class AnswerRun:
     model_requests: list[dict] = field(default_factory=list)
     final_request: list[dict] = field(default_factory=list)
     model: str = ""
+    rerank: bool | None = None
     usage: RunUsage = field(default_factory=RunUsage)
     # 仅登记真正进入模型请求的内容；获取但未送模的结果另保存在 tool_results。
     sources: list[AnswerSource | WebSource] = field(default_factory=list)

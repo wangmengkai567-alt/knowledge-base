@@ -93,13 +93,13 @@ async function migrateLegacyNames(list: KnowledgeBase[]): Promise<KnowledgeBase[
 }
 
 export const knowledgeApi = {
-  /** GET /api/v1/knowledge/bases → { knowledge_bases, total } */
-  list: async (): Promise<KnowledgeBase[]> => {
-    const res = await get<{ knowledge_bases: BackendKb[]; total: number }>(
+  /** 加载知识库目录和问答重排能力。 */
+  list: async () => {
+    const res = await get<{ knowledge_bases: BackendKb[]; rag_rerank_available: boolean }>(
       '/v1/knowledge/bases',
     )
     const mapped = (res.knowledge_bases || []).map(mapKb)
-    return migrateLegacyNames(mapped)
+    return { kbs: await migrateLegacyNames(mapped), rerankAvailable: res.rag_rerank_available }
   },
 
   /** GET /api/v1/knowledge/bases/{kbId} */

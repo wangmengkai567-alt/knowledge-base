@@ -1,6 +1,6 @@
 import { get, post } from './request'
 import { fileExt } from '@/utils/format'
-import type { SearchHit, RagSource, RunEvent, RunResult, SavedRun, TokenCountingMetadata, WebDirectoryEntry } from '@/types'
+import type { QuestionRequest, SearchHit, RagSource, RunEvent, RunResult, SavedRun, TokenCountingMetadata, WebDirectoryEntry } from '@/types'
 
 /** 去掉扩展名作为可读标题 */
 function stripExt(name: string): string {
@@ -60,6 +60,7 @@ interface SavedRunResponse {
   query: string
   knowledge_base_ids: number[]
   allow_web: boolean
+  rerank: boolean | null
   saved_at: string
   result: {
     version: number
@@ -129,7 +130,12 @@ export const searchApi = {
       throw new Error('原答案不可用')
     }
     return {
-      question: { query: data.query, kbIds: data.knowledge_base_ids, allowWeb: data.allow_web },
+      question: {
+        query: data.query,
+        kbIds: data.knowledge_base_ids,
+        allowWeb: data.allow_web,
+        rerank: data.rerank ?? undefined,
+      },
       savedAt: data.saved_at,
       result: mapRunResult(data.result),
       events: data.result.events,
@@ -141,17 +147,15 @@ export const searchApi = {
    * EventSource 只支持 GET，因此用 fetch + ReadableStream 解析 data: 行。
    */
   ragSummaryStream: async (
-    kbId: number,
-    query: string,
+    question: QuestionRequest,
     topK: number,
     onEvent: RagStreamHandler,
-    signal?: AbortSignal,
-    knowledgeBaseIds: number[] = [kbId],
-    allowWeb = false,
+    signal: AbortSignal,
   ): Promise<RunResult> => {
     const base = import.meta.env.VITE_API_BASE_URL || '/api'
     const token = localStorage.getItem('access_token')
-    const res = await fetch(`${base}/v1/knowledge/bases/${kbId}/rag/query/stream`, {
+    const { query, kbIds, allowWeb, rerank } = question
+    const res = await fetch(`${base}/v1/knowledge/bases/${kbIds[0]}/rag/query/stream`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -161,8 +165,9 @@ export const searchApi = {
       body: JSON.stringify({
         query,
         top_k: topK,
-        knowledge_base_ids: knowledgeBaseIds,
+        knowledge_base_ids: kbIds,
         allow_web: allowWeb,
+        rerank,
       }),
       signal,
     })

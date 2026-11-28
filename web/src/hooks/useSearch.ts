@@ -131,10 +131,11 @@ export function useSearch() {
   async function run(question: QuestionRequest, submittedAt: number) {
     const text = question.query.trim()
     const kbIds = [...new Set(question.kbIds)].sort((a, b) => a - b)
-    const { allowWeb } = question
+    const { allowWeb, rerank } = question
+    const request = { query: text, kbIds, allowWeb, rerank }
     const sessionToken = user.token
     if (!text || !kbIds.length || !user.isCurrentSession(sessionToken)) return
-    const key = JSON.stringify([text, kbIds, allowWeb])
+    const key = JSON.stringify(request)
     if (loading.value && key === activeKey) return
     clear()
     const controller = new AbortController()
@@ -142,7 +143,7 @@ export function useSearch() {
     const signal = controller.signal
     const isActive = () => !signal.aborted && abort === controller && user.isCurrentSession(sessionToken)
     activeKey = key
-    submitted.value = { query: text, kbIds, allowWeb, kbNames: kbIds.map(knowledge.getKbName) }
+    submitted.value = { ...request, kbNames: kbIds.map(knowledge.getKbName) }
     loading.value = true
     status.value = 'running'
     let terminal: RunEvent | undefined
@@ -151,6 +152,7 @@ export function useSearch() {
         run_id: runId.value,
         status: outcome,
         knowledge_base_count: kbIds.length,
+        rerank,
         server_ms: terminal?.elapsed_ms ?? null,
         stages: terminal?.data.latency ?? null,
       }
@@ -160,7 +162,7 @@ export function useSearch() {
       })
     }
     try {
-      const result = await searchApi.ragSummaryStream(kbIds[0], text, 8, (message) => {
+      const result = await searchApi.ragSummaryStream(request, 8, (message) => {
         // 排队中的回调也必须属于当前请求和登录会话。
         if (!isActive()) return
         if (message.type === 'event') {
@@ -184,7 +186,7 @@ export function useSearch() {
           generatedAt.value = new Date().toISOString()
           recordLatency(message.result.status)
         }
-      }, signal, kbIds, allowWeb)
+      }, signal)
       if (!isActive()) return
       const completedRunId = result.status === 'completed' ? result.runId : undefined
       history.add(text, rawHits.value.length, completedRunId)

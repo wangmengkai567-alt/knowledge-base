@@ -158,6 +158,7 @@ class RAGBiz:
         *,
         user_id: int,
         allow_web: bool = False,
+        rerank: bool | None = None,
         user_urls: tuple[str, ...] = (),
         cancelled: asyncio.Event | None = None,
         on_event: Callable[[AnswerRun, RunEvent], None] | None = None,
@@ -178,6 +179,7 @@ class RAGBiz:
             counting=self._budget.metadata,
             token_limits=asdict(self._budget.limits),
             model=self._budget.model,
+            rerank=rerank,
             on_event=on_event,
         )
         # emit 会保存事件并调用 on_event，让流式接口可以立即展示“开始运行”。
@@ -185,6 +187,7 @@ class RAGBiz:
             "run_started",
             knowledge_base_ids=list(run.scope.knowledge_base_ids),
             allow_web=allow_web,
+            rerank=rerank,
             counting=run.counting,
         )
         # 未指定最大输出量时使用配置上限；下方校验请求值不能超过这个上限。
@@ -208,6 +211,7 @@ class RAGBiz:
             )
             # 保存检索数量上限和原问题，供工具执行、相关片段选择及覆盖情况提示使用。
             session.search_top_k = top_k
+            session.rerank = rerank
             session.question = query
             # 这里只按问题里的分句列出待查主题，没有调用模型来判断资料是否足够。
             run.emit("evidence_needs_planned", questions=question_parts(query),

@@ -29,6 +29,7 @@ export interface QuestionRequest {
   query: string
   kbIds: number[]
   allowWeb: boolean
+  rerank?: boolean
 }
 
 /** 仅作用于检索结果列表 */
