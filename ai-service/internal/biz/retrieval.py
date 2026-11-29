@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from itertools import islice, zip_longest
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 import structlog
 
@@ -34,6 +34,21 @@ _CROSS_BASE_RERANK_LIMIT = 100
 if TYPE_CHECKING:
     from internal.biz.entity import EmbeddingResult
     from internal.biz.repo import ChunkRepo, DocumentRepo, EmbeddingProvider, Reranker, Retriever
+
+
+_Result = TypeVar("_Result")
+
+
+async def _gather_retrieval(tasks: list[asyncio.Task[_Result]]) -> list[_Result]:
+    """任一召回失败或被取消时，等其余分支完成取消清理再结束检索。"""
+    try:
+        return await asyncio.gather(*tasks)
+    except BaseException:
+        for task in tasks:
+            if not task.done() and not task.cancelling():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
 
 
 class RetrievalBiz:
@@ -171,13 +186,7 @@ class RetrievalBiz:
             )
 
         tasks = [asyncio.create_task(retrieve_base(kid)) for kid in dict.fromkeys(knowledge_base_ids)]
-        try:
-            batches = await asyncio.gather(*tasks)
-        finally:
-            for task in tasks:
-                if not task.done():
-                    task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+        batches = await _gather_retrieval(tasks)
         batches = [batch for batch in batches if batch]
         if not rerank or not batches:
             return [hit for batch in batches for hit in batch[:top_k]]
@@ -302,17 +311,17 @@ class RetrievalBiz:
         # 该数量分别应用于每个查询变体；多个变体融合后的候选总数可以超过 64。
         branch_k = min(_RERANK_CANDIDATE_CAP, max(top_k * 4, _RERANK_CANDIDATE_FLOOR))
         tasks = [
-            self._retriever.retrieve(
+            asyncio.create_task(self._retriever.retrieve(
                 query_vector=vector,
                 top_k=branch_k,
                 filter_metadata=filter_metadata,
                 document_ids=document_ids,
                 query_text=text,
                 keyword_query=plan.lexical,
-            )
+            ))
             for text, vector in zip(plan.embed_texts, vectors, strict=True)
         ]
-        ranked_lists = await asyncio.gather(*tasks)
+        ranked_lists = await _gather_retrieval(tasks)
 
         if len(ranked_lists) == 1:
             return ranked_lists[0]

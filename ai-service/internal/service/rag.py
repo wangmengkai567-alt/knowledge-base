@@ -164,6 +164,7 @@ class RAGService:
                         "started_at": observed.started_at, "rerank": observed.rerank,
                         "scope": asdict(observed.scope), "limits": asdict(observed.limits),
                         "latency": observed.timing.summary(),
+                        "database_waits": observed.timing.database_wait_summary(),
                         "result": response_dto(observed).model_dump(),
                         "tool_results": [
                             {

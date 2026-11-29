@@ -228,4 +228,5 @@ class AnswerRun:
         self.usage.final_reserved_tokens = 0
         self.status, self.stop_reason, self.error_code = status, reason, error_code
         self.emit("run_finished", status=status, stop_reason=reason, error_code=error_code,
-                  exploration_stop_reason=self.exploration_stop_reason, latency=self.timing.summary())
+                  exploration_stop_reason=self.exploration_stop_reason, latency=self.timing.summary(),
+                  database_waits=self.timing.database_wait_summary())

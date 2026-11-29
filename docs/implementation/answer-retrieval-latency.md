@@ -31,3 +31,9 @@
 | 六库资料不足 | 14.22 秒 | 11.25 秒 | 4 → 3 | 资料不足 |
 
 两组使用相同的授权知识库。八次样本均通过预算、消息顺序、必答词、终态和引用绑定核对。同步接口在开启默认重排的情况下也验证了程序首查和回答完成。浏览器对照共四对样本，数据库收益与首查收益分别测量。
+
+## 慢查询诊断
+
+运行快照和 `run_finished` 事件中的 `latency` 分开记录查询向量生成（`embedding`、`embedding_provider`）、数据库连接获取（`database_connection`）、SQL 往返（`database_sql`）和资料组装（`material_preparation`）。连接耗时包含等待连接池及按需新建连接，SQL 耗时包含驱动准备、执行与返回结果。同一阶段的并行耗时取时间区间的并集，不同阶段可能重叠。
+
+PostgreSQL SQL 执行超过 1 秒时，由独立连接按秒采样 `pg_stat_activity`，将等待类型、事件和采样次数写入 `database_waits.samples`。两个等待字段均为空表示后端活跃但采样时未报告等待。采样查询失败计入 `database_waits.sampling_errors`。记录中只保存等待事件分类和计数。
