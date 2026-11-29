@@ -95,7 +95,7 @@ npm ci
 npm run dev
 ```
 
-打开 [localhost:5173](http://localhost:5173)，注册或登录。前端构建执行 `npm run build`，包括 Vue/TypeScript 检查。更多交互说明见 [前端说明](web/README.md)。
+打开 [localhost:5173](http://localhost:5173)，注册或登录。访问 [后端就绪检查](http://localhost:5173/health/ready) 可确认开发代理已连到后端。前端构建执行 `npm run build`，包括 Vue/TypeScript 检查。更多交互说明见 [前端说明](web/README.md)。
 
 ## API 约定
 

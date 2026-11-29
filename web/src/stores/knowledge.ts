@@ -9,10 +9,7 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
   const rerankAvailable = ref(false)
   const rerankDefault = ref(false)
 
-  /**
-   * 加载知识库列表。名称/计数均来自后端 GET /knowledge/bases，
-   * 不再从 localStorage 读注册表，也不再按库扇出 documents 补计数。
-   */
+  // 知识库目录、计数和重排能力来自 GET /api/v1/knowledge/bases。
   let loadPromise: Promise<void> | null = null
 
   async function load(_params: { keyword?: string } = {}) {

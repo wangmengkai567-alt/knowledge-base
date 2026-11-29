@@ -55,7 +55,7 @@ export const STAGE_STATUS_LABEL: Record<StageStatus, string> = {
   pending: '待处理', running: '处理中', completed: '完成', failed: '失败', skipped: '当前配置不需要',
 }
 
-/** 文档列表项（GET /api/v1/kbs/{kbId}/docs） */
+/** 文档列表项（GET /api/v1/knowledge/bases/{kbId}/documents） */
 export interface DocItem {
   docId: number
   kbId: number
@@ -83,7 +83,7 @@ export interface DocItem {
   indexedAt?: string
 }
 
-/** 文档详情（GET /api/v1/kbs/{kbId}/docs/{docId}） */
+/** 文档详情（GET /api/v1/knowledge/bases/{kbId}/documents/{docId}） */
 export interface DocDetail extends DocItem {
   /** 完整的解析后文本（未切块），用于 Markdown 整体预览与目录生成 */
   fullContent?: string

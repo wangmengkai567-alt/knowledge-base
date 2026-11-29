@@ -14,10 +14,10 @@ export default defineConfig({
     port: 5173,
     strictPort: true, // 端口被占用时直接报错，避免静默漂移（5174/5175）
     host: true,
-    // 后端 API 代理（按需开启）
+    // API 请求与就绪检查使用同一个后端。
     proxy: {
-      '/api': {
-        target: process.env.VITE_API_TARGET || 'http://localhost:8084',
+      '^/(api/|health/ready$)': {
+        target: process.env.VITE_API_TARGET || 'http://127.0.0.1:8084',
         changeOrigin: true,
         timeout: 600000,
         proxyTimeout: 600000,

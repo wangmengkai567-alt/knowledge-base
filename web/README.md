@@ -24,11 +24,10 @@ npm run typecheck
 
 | 变量 | 说明 | 仓库当前默认 |
 |------|------|----------------|
-| `VITE_API_BASE_URL` | 前端请求前缀 | `/api` |
-| `VITE_API_TARGET` | Vite 代理目标 | `http://localhost:8084` |
+| `VITE_API_TARGET` | 启动 Vite 时设置的代理目标 | `http://127.0.0.1:8084` |
 | `VITE_USE_MOCK` | `true` 时用本地假数据 | `false` |
 
-开发模式下，Vite 将 `/api/...` 转发到 `VITE_API_TARGET`。Compose 镜像在构建时固定使用真实 API，Nginx 将同源 `/api/...` 转发到容器网络中的 `ai-service:8084`。
+浏览器通过同源 `/api/...` 访问后端。Vite 将 API 请求和 `/health/ready` 转发到同一个代理目标。Compose 镜像使用真实 API，Nginx 将两者转发到容器网络中的 `ai-service:8084`。
 
 ## 与后端的约定
 
@@ -37,7 +36,7 @@ npm run typecheck
 - 鉴权：`Authorization: Bearer <access_token>`。
 - 流式 RAG：`POST /api/v1/knowledge/bases/{id}/rag/query/stream`，用 `fetch` 解析 SSE（不能用 EventSource）。响应/SSE 版本 6、工具契约 3、答案契约 4，实时展示过程事件，引用检查后一次发布最终回答；使用 status、stop_reason、error_code 区分资料不足、失败、超时、预算用尽和取消。用户开启联网后才允许网页工具。结论可引用多个互补片段，引用及原文由程序绑定；单一来源类型显示“知识库 / 网页正文 / 搜索摘要”，混合类型显示“多来源资料”，涉及摘要时标注“含搜索摘要”，不根据数量声称共识。
 
-不要使用已废弃路径 `GET /api/v1/kbs`。知识库是：
+知识库目录接口包括以下路径。
 
 - `GET/POST /api/v1/knowledge/bases`
 - `GET/PATCH/DELETE /api/v1/knowledge/bases/{id}`

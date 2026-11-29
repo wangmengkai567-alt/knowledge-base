@@ -1,4 +1,4 @@
-import { get, post } from './request'
+import { API_BASE_URL, get, post } from './request'
 import { fileExt } from '@/utils/format'
 import type { QuestionRequest, SearchHit, RagSource, RunEvent, RunResult, SavedRun, TokenCountingMetadata, WebDirectoryEntry } from '@/types'
 
@@ -152,10 +152,9 @@ export const searchApi = {
     onEvent: RagStreamHandler,
     signal: AbortSignal,
   ): Promise<RunResult> => {
-    const base = import.meta.env.VITE_API_BASE_URL || '/api'
     const token = localStorage.getItem('access_token')
     const { query, kbIds, allowWeb, rerank } = question
-    const res = await fetch(`${base}/v1/knowledge/bases/${kbIds[0]}/rag/query/stream`, {
+    const res = await fetch(`${API_BASE_URL}/v1/knowledge/bases/${kbIds[0]}/rag/query/stream`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

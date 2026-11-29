@@ -4,8 +4,10 @@ import { mockAdapter } from './mock'
 
 export const USE_MOCK = import.meta.env.VITE_USE_MOCK === 'true'
 
+export const API_BASE_URL = '/api'
+
 const http: AxiosInstance = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
+  baseURL: API_BASE_URL,
   timeout: 30000,
 })
 
