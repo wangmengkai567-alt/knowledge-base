@@ -163,6 +163,7 @@ class RAGService:
                         "answer_claims": observed.answer_claims,
                         "started_at": observed.started_at, "rerank": observed.rerank,
                         "scope": asdict(observed.scope), "limits": asdict(observed.limits),
+                        "latency": observed.timing.summary(),
                         "result": response_dto(observed).model_dump(),
                         "tool_results": [
                             {

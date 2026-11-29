@@ -448,7 +448,8 @@ class ReadOnlyToolExecutor:
                 min(arguments.top_k, session.search_top_k),
                 **({"rerank": session.rerank} if session.rerank is not None else {}),
             )
-            sources: list[AnswerSource | WebSource] = list(await self._materials.prepare(hits))
+            with measure_latency("material_preparation"):
+                sources: list[AnswerSource | WebSource] = list(await self._materials.prepare(hits))
             result = ToolResult(
                 call.id,
                 call.name,
@@ -563,7 +564,9 @@ class ReadOnlyToolExecutor:
 
         if not fits([]):
             raise ToolError("TOOL_RESULT_TOO_LARGE", "必要工具元数据超过 " + ",".join(sorted(reasons)))
-        result.sources = [replace(source, citation_id=0) for source in pack_sources(result.sources, fits, query=query) if source.content.strip()]
+        with measure_latency("material_packing"):
+            result.sources = [replace(source, citation_id=0)
+                              for source in pack_sources(result.sources, fits, query=query) if source.content.strip()]
         result.status = bounded(result.sources).status
         if not fits(result.sources) or (had_sources and not result.sources and not result.directory):
             raise ToolError("TOOL_RESULT_TOO_LARGE", "资料无法在工具结果预算内保留（代码块必须完整保留）：" + ",".join(sorted(reasons)))

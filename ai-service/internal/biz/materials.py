@@ -383,6 +383,8 @@ def pack_sources(
     由调用方判断完整请求是否能放下。先为不同来源争取空间，再补上下文；代码只整块保留。
     """
     # fits 由调用方核算完整请求；此处只选择连续原文窗口，代码块必须整体保留。
+    if not candidates:
+        return []
     terms = question_terms(query)
     excerpts = []
     contexts = {}
@@ -452,16 +454,17 @@ def pack_sources(
         return any(old.source == item.source and old.segment == item.segment
                    and old.start <= item.start and item.end <= old.end for old in chosen)
 
+    all_excerpts = project(excerpts)
+    if fits(all_excerpts):
+        return all_excerpts
+
     def budgeted_window(item: _Excerpt) -> _Excerpt | None:
-        # 对有限原文候选逐项核验，不假定 token 数随字符窗口严格单调。
+        # 只尝试仍缺少的命中位置。预算紧张时优先保证命中原文可以完整保留。
         content, codes = contexts[item.source, item.segment]
         minimum = item.focus_end - item.focus_start
         maximum = item.end - item.start
-        lengths = {minimum, maximum}
-        lengths.update(minimum + (maximum - minimum) * step // 128 for step in range(129))
-        lengths.update(min(maximum, minimum + 2 ** power) for power in range(maximum.bit_length()))
-        seen = set()
-        for length in sorted(lengths, reverse=True):
+
+        def window_at(length: int) -> _Excerpt | None:
             start = max(item.start, min(item.focus_start - (length - minimum) // 2, item.end - length))
             end = start + length
             for left, right in codes:
@@ -473,13 +476,34 @@ def pack_sources(
                 start += 1
             if content[end - 1:end + 1] == "\r\n":
                 end -= 1
-            if (start, end) in seen:
+            if start <= item.focus_start < item.focus_end <= end:
+                return replace(item, start=start, end=end)
+            return None
+
+        focus = window_at(minimum)
+        if focus is None or (not contained(focus) and not fits(project([*chosen, focus]))):
+            return None
+
+        # 对窗口长度折半取样。只保留已通过完整消息校验的候选。
+        best = focus
+        lower, upper = minimum, maximum
+        checked = {(focus.start, focus.end): True, (item.start, item.end): False}
+        while upper - lower > 1:
+            length = (lower + upper) // 2
+            window = window_at(length)
+            if window is None:
+                upper = length
                 continue
-            seen.add((start, end))
-            window = replace(item, start=start, end=end)
-            if start <= item.focus_start < item.focus_end <= end and fits(project([*chosen, window])):
-                return window
-        return None
+            bounds = (window.start, window.end)
+            if bounds not in checked:
+                checked[bounds] = fits(project([*chosen, window]))
+            if checked[bounds]:
+                lower = length
+                if window.end - window.start > best.end - best.start:
+                    best = window
+            else:
+                upper = length
+        return best
 
     # 先按来源分组保留各来源排名最高的片段，其余片段按相关度补充。
     first, rest, seen = [], [], set()
@@ -487,7 +511,8 @@ def pack_sources(
         key = source_identity(candidates[item.source])
         (rest if key in seen else first).append(item)
         seen.add(key)
-    # 首轮仅尝试每份来源的核心句或完整代码块；能否保留仍由完整请求预算决定。
+    # 首轮保留每份来源的核心句或完整代码块，避免先到的大段落占尽预算。
+    missed = []
     for item in first:
         content, codes = contexts[item.source, item.segment]
         source = candidates[item.source]
@@ -501,25 +526,31 @@ def pack_sources(
         core = replace(item, start=core_start, end=core_end)
         if fits(project([*chosen, core])):
             chosen.append(core)
-    pending = []
-    for item in [*first, *rest]:
-        if contained(item):
-            continue
-        trial = [*chosen, item]
-        if fits(project(trial)):
-            chosen = trial
         else:
-            _, codes = contexts[item.source, item.segment]
-            if (item.focus_start, item.focus_end) in codes:
-                code = replace(item, start=item.focus_start, end=item.focus_end)
-                if not contained(code) and fits(project([*chosen, code])):
-                    chosen.append(code)
-            pending.append(item)
-    # 完整句/行优先。长正文以查询命中为中心，在同一完整请求预算内确定连续窗口；代码保持原子性。
-    for item in pending:
-        if not contained(item) and (window := budgeted_window(item)) is not None:
+            missed.append(core)
+    for item in missed:
+        if (window := budgeted_window(item)) is not None:
             chosen.append(window)
-    return project(chosen)
+
+    # 正文按相关度成批试装，避免每增加一句都对完整请求重新分词。
+    optional = [item for item in [*first, *rest] if not contained(item)]
+    best = project(chosen)
+    lower, upper = 0, len(optional)
+    while lower < upper:
+        count = (lower + upper + 1) // 2
+        trial = project([*chosen, *optional[:count]])
+        if fits(trial):
+            best = trial
+            lower = count
+        else:
+            upper = count - 1
+    # 单个来源允许用剩余空间补充被截断的长段落。
+    if len(first) == 1 and lower < len(optional):
+        chosen.extend(optional[:lower])
+        window = budgeted_window(optional[lower])
+        if window is not None and not contained(window):
+            return project([*chosen, window])
+    return best
 
 
 def render_materials(sources: list[AnswerSource | WebSource]) -> str:

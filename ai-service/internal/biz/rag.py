@@ -792,7 +792,8 @@ class RAGBiz:
                 reason = ""
             if reason:
                 return None, reason
-            packed = pack_sources(candidates, fits, query=session.question)
+            with measure_latency("material_packing"):
+                packed = pack_sources(candidates, fits, query=session.question)
             present = {owners[source.citation_id][1] for source in packed
                        if owners[source.citation_id][0] == "new"}
             missing = {index for kind, index in owners.values() if kind == "new"} - limited - present
