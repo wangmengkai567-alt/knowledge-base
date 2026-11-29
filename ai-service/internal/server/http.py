@@ -14,7 +14,7 @@ internal/server/http.py — HTTP Server 创建与路由注册
 from __future__ import annotations
 
 import os
-from contextlib import aclosing, asynccontextmanager
+from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from typing import TYPE_CHECKING, AsyncGenerator
 from uuid import UUID  # noqa: TC003 - FastAPI 在运行时解析路径参数
 
@@ -71,6 +71,7 @@ from pkg.errors.fastapi import register_exception_handlers
 from pkg.session import SessionManager
 
 if TYPE_CHECKING:
+    from internal.biz.repo import LLMProvider
     from internal.service.rag import RAGService
     from internal.service.retrieval import RetrievalService
 
@@ -141,6 +142,7 @@ class HTTPServer:
         # 使用 pgvector 时：启动时幂等创建 extension + chunk_vectors。
         ensure_pgvector: bool = False,
         vector_dimension: int = 1024,
+        llm_provider: LLMProvider | None = None,
     ) -> None:
         """注入 HTTP 配置和应用服务；设置数据库、限流及启动时索引处理选项。"""
         self._server_config = server_config
@@ -160,6 +162,7 @@ class HTTPServer:
         self._rebuild_vectors = rebuild_vectors
         self._ensure_pgvector = ensure_pgvector
         self._vector_dimension = vector_dimension
+        self._llm_provider = llm_provider
 
     def _create_lifespan(self):
         """创建 lifespan 闭包 — 通过闭包捕获配置，不依赖 app.state。"""
@@ -185,13 +188,14 @@ class HTTPServer:
             # 无法列出文档或缺少必需的状态迁移时，异常向上传播并中止启动。
             if self._ingestion is not None:
                 await self._warmup_indices()
-            if self._rag_service is not None:
-                await self._rag_service.start()
-            yield
-            if self._rag_service is not None:
-                await self._rag_service.close()
-            # 关闭 Redis 连接
-            await self._session_manager.close()
+            async with AsyncExitStack() as resources:
+                resources.push_async_callback(self._session_manager.close)
+                if self._llm_provider is not None:
+                    resources.push_async_callback(self._llm_provider.aclose)
+                if self._rag_service is not None:
+                    await self._rag_service.start()
+                    resources.push_async_callback(self._rag_service.close)
+                yield
             logger.info("app_stopping", service=service_name)
 
         return lifespan

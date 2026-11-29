@@ -354,6 +354,10 @@ class LLMProvider(ABC):
     普通生成、工具决策和结构化答案分别调用对应方法；不支持的能力由实现明确拒绝。
     """
 
+    async def aclose(self) -> None:
+        """释放模型适配器持有的资源。"""
+        return None
+
     @abstractmethod
     async def generate(
         self,

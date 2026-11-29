@@ -314,7 +314,7 @@ class ReadOnlyToolExecutor:
     def call_key(call: ToolCall) -> str:
         """按工具类型规范化参数，生成识别重复动作的字符串键。
 
-        搜索按去除多余空白并转小写的查询去重，改变结果数量不构成新查询。
+        搜索按去除多余空白并转小写的查询去重。知识库查询同时去掉礼貌前缀和全角问号。
         网页读取按来源编号、字符起点和窗口大小区分；查找按来源编号与查找文本区分。
         结束取证时对引用编号去重、排序，再与 outcome 一起生成键。
         """
@@ -323,6 +323,8 @@ class ReadOnlyToolExecutor:
         args = _parse_arguments(call)
         if isinstance(args, (KnowledgeSearchArguments, WebSearchArguments)):
             value = " ".join(args.query.casefold().split())
+            if isinstance(args, KnowledgeSearchArguments):
+                value = value.removeprefix("请问").strip().rstrip("？").rstrip() or value
         elif isinstance(args, WebReadArguments):
             value = [args.source_id, args.start, args.max_tokens]
         elif isinstance(args, WebFindArguments):

@@ -20,6 +20,7 @@ from internal.biz.materials import (
     evidence_coverage,
     pack_sources,
     question_parts,
+    source_identity,
 )
 from internal.biz.run_timing import active_run_timing, measure_latency
 from internal.biz.tool_types import (
@@ -51,7 +52,7 @@ _STOP_DETAILS = {
     "tool_call_limit": "工具调用次数已达到上限，不能继续取证。",
     "input_budget": "完整模型请求的输入空间不足，不能继续取证；不代表工具调用次数已用完。",
     "token_budget": "本次剩余总额度不足以同时支付继续取证和最终回答。",
-    "no_new_evidence": "连续两次操作没有取得新正文、目录或定位信息。",
+    "no_new_evidence": "补查没有找到可加入回答的新正文、目录或定位信息。",
     "repeated_call": "检测到重复工具动作，本次停止继续取证。",
     "evidence_complete": "已显式选定足以回答的证据。",
     "evidence_insufficient": "已显式确认所查资料不足以完整回答。",
@@ -236,8 +237,9 @@ class RAGBiz:
             # 循环会直接更新 run：成功时写入答案，遇到限制或失败时记录相应终态。
             if initial_search is not None:
                 messages.append({"role": "system", "content": (
-                    "程序先按原问题检索知识库。阅读首查结果后，对缺少依据的主题改写查询补查；"
-                    "证据齐备或确认资料不足时，调用 finish_research。"
+                    "程序已按原问题检索知识库。先核对首查原文是否支持用户所问的各项内容。"
+                    "操作题若已取得所需步骤、命令和必要前提的直接证据，立即调用 finish_research。"
+                    "补查仅针对用户明确询问且现有资料无法支持的内容。确认资料不足时，调用 finish_research。"
                 )})
             await self._loop(run, session, messages, output_tokens, temperature, initial_search)
         except asyncio.CancelledError:
@@ -355,6 +357,9 @@ class RAGBiz:
         在下一次实际送模时登记。函数通过修改 run 和 session 保存进度，不返回答案字符串。
         """
         program_search = initial_search is not None
+        stop_after_duplicate_evidence = (
+            program_search and not session.scope.allow_web and len(question_parts(session.question)) == 1
+        )
         seen_calls: set[str] = set()  # 已执行动作的规范化参数键，用于拒绝重复工具动作。
         seen_ids: set[str] = set()    # 模型已使用的调用编号，防止同一编号绑定多份结果。
         seen_matches: set[tuple[str, int, int]] = set()  # 已返回的网页定位范围，用于判断是否获得新信息。
@@ -554,7 +559,15 @@ class RAGBiz:
                     citation_ids=[source.citation_id for source in bounded.sources],
                     truncated=any(source.truncated for source in bounded.sources),
                 )
-            # 本地空结果不能耗尽尚未尝试的联网取证机会；其他预算与停止条件照常生效。
+            # 单主题补查只命中已送模的文档版本、且没有可送模的新片段时，使用现有原文收尾。
+            if (
+                stop_after_duplicate_evidence and session.active_sources and len(batch_results) == 1
+                and batch_results[0].name == "knowledge_base_search" and batch_results[0].sources
+                and not bounded_results[0].sources
+            ):
+                known = {source_identity(source) for source in run.sources}
+                if all(source_identity(source) in known for source in batch_results[0].sources):
+                    run.stop_exploration("no_new_evidence")
             if no_progress >= 2 and (not session.scope.allow_web or web_attempted):
                 run.stop_exploration("no_new_evidence")
 

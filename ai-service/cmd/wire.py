@@ -362,6 +362,7 @@ def create_app() -> FastAPI:
         rebuild_vectors=(settings.vector_store.provider == "memory"),
         ensure_pgvector=(settings.vector_store.provider == "pgvector"),
         vector_dimension=settings.embedding.dimension,
+        llm_provider=llm_provider,
     )
     app = http_server.create()
     app.state.read_only_tools = tool_service

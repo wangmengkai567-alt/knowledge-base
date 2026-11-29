@@ -7,6 +7,8 @@ internal/data/llm/openai_patch.py — OpenAI 兼容 LLM 实现
 
 from __future__ import annotations
 
+from http.cookiejar import CookieJar, DefaultCookiePolicy
+
 import httpx
 
 from internal.biz.entity import ChatResult
@@ -35,6 +37,13 @@ class OpenAILLM(LLMProvider):
         self._temperature = temperature
         self._max_tokens = max_tokens
         self._timeout = timeout
+        self._client: httpx.AsyncClient | None = None
+
+    async def aclose(self) -> None:
+        """关闭共享的模型 HTTP 客户端。"""
+        if self._client is not None:
+            client, self._client = self._client, None
+            await client.aclose()
 
     @property
     def model_name(self) -> str:
@@ -113,12 +122,15 @@ class OpenAILLM(LLMProvider):
         if response_format is not None:
             payload.update(response_format=response_format, enable_thinking=False)
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
-                response = await client.post(
-                    f"{self._base_url}/chat/completions",
-                    json=payload,
-                    headers={"Authorization": f"Bearer {self._api_key}"},
-                )
+            if self._client is None:
+                # 模型接口逐次使用 Bearer 鉴权，连接复用时仍隔离上游 Cookie。
+                cookies = CookieJar(policy=DefaultCookiePolicy(allowed_domains=()))
+                self._client = httpx.AsyncClient(timeout=self._timeout, cookies=cookies)
+            response = await self._client.post(
+                f"{self._base_url}/chat/completions",
+                json=payload,
+                headers={"Authorization": f"Bearer {self._api_key}"},
+            )
             if response.status_code != 200:
                 # 不把供应商响应原文（可能回显私有提示或密钥）放进错误或日志。
                 raise LLMError(
