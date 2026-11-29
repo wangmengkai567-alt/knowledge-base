@@ -76,3 +76,30 @@ PostgreSQL SQL 执行超过 1 秒时，由独立连接按秒采样 `pg_stat_acti
 原问题的 160 次回放均在工具时限内返回，候选资料、顺序与原文切片一致。固定题集的四请求组中，上限 6 将冷缓存和热缓存的首查 P95 分别从 1,002 毫秒降到 849 毫秒、从 1,138 毫秒降到 889 毫秒。原问题回放中，上限 6 的单请求和四请求 P95 均上升。上限 8 在四请求中将 P95 从 2,357 毫秒变为 2,355 毫秒，单请求 P95 从 713 毫秒升到 833 毫秒。连接获取时间下降的同时，限流队列引入了新的等待。
 
 当前保留现有并发策略。两组测量都结束于首次检索返回资料，全部样本在数据库正常运行期间取得。原故障的 30 秒超时仍待在现场条件下复现。
+
+## Docker 数据卷 I/O 排查
+
+`ai-postgres` 的数据目录挂载 Docker 命名卷 `docker_ai-postgres-data`，在 WSL 2 中位于 `/dev/sde` 的 ext4 文件系统。Windows 上对应的 Docker 数据映像为 `%LOCALAPPDATA%\Docker\wsl\disk\docker_data.vhdx`。映像所在的 C 盘与项目所在的 D 盘映射到同一块 SATA 机械硬盘（物理磁盘 0）。排查时 C 盘剩余 107 GiB，Windows 报告物理盘健康，WSL ext4 错误计数为 0。在这两个分区之间迁移仍会共用该物理盘。 [Docker Desktop WSL 2 存储位置](https://docs.docker.com/desktop/features/wsl/) · [Windows 宿主机存储计数器](https://learn.microsoft.com/en-us/windows-server/administration/performance-tuning/role/hyper-v-server/detecting-virtualized-environment-bottlenecks#storage-bottlenecks)
+
+### 故障现场
+
+- 2026-11-29 22:07:42，一次检查点同步 13 个文件耗时 18.986 秒，其中最慢单文件约 5 秒。当日日志记录的 11 次检查点，文件同步耗时中位数为 0.528 秒。
+- 22:08:35，两条 `chunk_vectors` 精确向量查询收到取消。该次问答在 30 秒工具时限内也花了 9.547 秒生成查询向量。
+- 22:10:03，PostgreSQL 进程异常退出。自动恢复期间数据目录 `fsync` 阶段超过 80 秒，22:12:26 恢复接收连接。故障时的两条 SQL 没有等待事件样本，日志能定位附近的同步异常，具体读取等待和进程退出原因仍需现场证据。 [PostgreSQL I/O 与检查点统计](https://www.postgresql.org/docs/16/monitoring-stats.html)
+
+### 2026-11-30 复测
+
+| 测量项 | 位置与口径 | 结果 |
+| --- | --- | --- |
+| 4 MiB 直接读 | 同一 ext4 设备上的临时 Docker 卷，16 次 | 中位数 51.2 毫秒，最高 59.2 毫秒 |
+| 4 MiB 直接写并同步 | 同一临时卷，16 次 | 中位数 183.3 毫秒，最高 274.4 毫秒 |
+| 8 KiB 写后 `fdatasync` | 同一临时卷，`pg_test_fsync` 每种方法运行 1 秒 | 平均 26.7 毫秒 |
+| PostgreSQL 精确向量 SQL | 原六库，固定三组已有向量，预热两轮后只读执行 180 条 `EXPLAIN (ANALYZE, BUFFERS)` | 服务端 P50 2.4 毫秒、P95 11.3 毫秒、最高 16.8 毫秒。18 条一批的客户端 P95 为 27.0 毫秒 |
+
+直接读写绕过 WSL 来宾文件页缓存，耗时仍包含 Docker 虚拟磁盘及宿主机路径。同一轮 Windows 物理盘计数器约每秒采样，最高区间平均读、写耗时分别为 44.6 和 13.2 毫秒，覆盖该设备的全部 I/O。PostgreSQL 复测仅在测量连接启用 `track_io_timing`，共记录 231,750 次共享缓冲区命中、0 次读取，反映的是热缓存状态。临时文件同步结果描述存储特征，线上 SQL 是否在等存储仍以慢查询的 `database_waits` 为准。 [PostgreSQL 文件同步基准](https://www.postgresql.org/docs/16/pgtestfsync.html)
+
+### 处理结论
+
+当前证据优先指向存储路径的 I/O 长尾。现有主机只有一块物理盘，Docker 数据卷继续保留在命名卷。具备独立 SSD 后，先备份数据，再通过 Docker Desktop 的 **Settings → Resources → Advanced → Disk image location** 迁移，使用相同的临时卷读写探针及六库首查对照迁移前后的延迟。 [Docker 磁盘映像设置](https://docs.docker.com/desktop/settings-and-maintenance/settings/) · [Docker Desktop 备份与恢复](https://docs.docker.com/desktop/settings-and-maintenance/backup-and-restore/)
+
+后续出现超时时，对齐运行快照中的 `database_waits.samples`、同秒的 Windows PhysicalDisk 读写时间和 PostgreSQL 检查点日志。目前保存的问答记录只有故障快照包含查询向量供应商耗时，所占耗时应在后续请求中独立比较。
