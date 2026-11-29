@@ -12,6 +12,7 @@ import structlog
 
 from internal.biz.answer_rendering import AnswerEvidenceError, render_answer
 from internal.biz.answer_run import AnswerRun, RunEvent, RunLimits
+from internal.biz.answer_stream import AnswerClaimStream, active_answer_delta
 from internal.biz.entity import ChatResult
 from internal.biz.evidence import EvidenceBindingError, bind_catalog
 from internal.biz.materials import (
@@ -39,6 +40,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from internal.biz.entity import RetrievalResult
+    from internal.biz.evidence import EvidenceFragment
     from internal.biz.token_budget import InputBudget
     from internal.biz.tool_model import ToolModel
     from internal.biz.tool_types import ToolCall
@@ -164,6 +166,7 @@ class RAGBiz:
         user_urls: tuple[str, ...] = (),
         cancelled: asyncio.Event | None = None,
         on_event: Callable[[AnswerRun, RunEvent], None] | None = None,
+        on_answer_chunk: Callable[[AnswerRun, str], None] | None = None,
     ) -> AnswerRun:
         """执行一次完整问答，返回包含答案、来源、用量、事件和终态的 AnswerRun。
 
@@ -241,7 +244,7 @@ class RAGBiz:
                     "操作题若已取得所需步骤、命令和必要前提的直接证据，立即调用 finish_research。"
                     "补查仅针对用户明确询问且现有资料无法支持的内容。确认资料不足时，调用 finish_research。"
                 )})
-            await self._loop(run, session, messages, output_tokens, temperature, initial_search)
+            await self._loop(run, session, messages, output_tokens, temperature, initial_search, on_answer_chunk)
         except asyncio.CancelledError:
             # 用户取消或外层任务取消都先记为 cancelled，保留已经发生的用量和事件。
             run.finish("cancelled", "user_cancelled")
@@ -350,6 +353,7 @@ class RAGBiz:
         output_tokens: int,
         temperature: float | None,
         initial_search: ToolCall | None,
+        on_answer_chunk: Callable[[AnswerRun, str], None] | None,
     ) -> None:
         """驱动模型决策与工具执行，直到完成取证、发布答案或遇到运行限制。
 
@@ -413,7 +417,7 @@ class RAGBiz:
                 origin = "program"
             else:
                 result = await self._request_model_action(
-                    run, session, messages, plan, temperature, pending_sources, program_search,
+                    run, session, messages, plan, temperature, pending_sources, program_search, on_answer_chunk,
                 )
                 if result is None:
                     return
@@ -580,6 +584,7 @@ class RAGBiz:
         temperature: float | None,
         pending_sources: list[AnswerSource | WebSource],
         program_search: bool,
+        on_answer_chunk: Callable[[AnswerRun, str], None] | None,
     ) -> ChatResult | None:
         """准备并发送一次真实模型请求，记入模型额度和送模原文。"""
         final = bool(run.exploration_stop_reason)
@@ -638,6 +643,10 @@ class RAGBiz:
             **details,
             output_limit=output_tokens,
         )
+        preview = None
+        if final and on_answer_chunk is not None:
+            preview = AnswerClaimStream(self._answer_evidence(run), lambda text: on_answer_chunk(run, text)).feed
+        stream_context = active_answer_delta.set(preview)
         try:
             # 发送已准备的消息：取证阶段请求工具调用，最终阶段请求答案。
             phase = "final_model" if final else "exploration_model" if program_search or call_number > 1 else "initial_model"
@@ -651,6 +660,8 @@ class RAGBiz:
             else:
                 run.unknown_model(call_number, getattr(exc, "reason", type(exc).__name__))
             raise
+        finally:
+            active_answer_delta.reset(stream_context)
         # 按模型返回的实际用量结算本次预留。
         self._account(run, result, call_number)
         return result
@@ -902,6 +913,14 @@ class RAGBiz:
         )
 
     @staticmethod
+    def _answer_evidence(run: AnswerRun) -> dict[str, EvidenceFragment]:
+        allowed = {source.citation_id for source in run.sources}
+        if run.evidence_selection is not None:
+            allowed &= set(run.evidence_selection["citation_ids"])
+        return {item.evidence_id: item for item in run.evidence_catalog
+                if item.citation_id in allowed and item.run_id == run.run_id}
+
+    @staticmethod
     def _publish(run: AnswerRun, result: ChatResult) -> None:
         """校验模型的最终 JSON、证据选择和引用绑定，通过后才写入 run.answer 并结束运行。
 
@@ -913,15 +932,11 @@ class RAGBiz:
         run.emit("answer_check_started")
         try:
             value = AnswerPayload.model_validate_json(result.content)
-            allowed = {source.citation_id for source in run.sources}
-            if run.evidence_selection is not None:
-                if value.status != run.evidence_selection["outcome"]:
-                    run.finish("invalid_answer", "evidence_selection_mismatch", "EVIDENCE_SELECTION_MISMATCH")
-                    return
-                allowed &= set(run.evidence_selection["citation_ids"])
+            if run.evidence_selection is not None and value.status != run.evidence_selection["outcome"]:
+                run.finish("invalid_answer", "evidence_selection_mismatch", "EVIDENCE_SELECTION_MISMATCH")
+                return
             # 此处校验编号、来源、数值和格式；不等同于判断原文在语义上支持结论。
-            rendered = render_answer(value, {item.evidence_id: item for item in run.evidence_catalog
-                                             if item.citation_id in allowed and item.run_id == run.run_id})
+            rendered = render_answer(value, RAGBiz._answer_evidence(run))
         except AnswerEvidenceError as exc:
             run.finish("invalid_answer", exc.reason, exc.reason.upper())
             return

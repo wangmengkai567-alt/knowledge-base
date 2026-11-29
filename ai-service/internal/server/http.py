@@ -618,7 +618,7 @@ class HTTPServer:
                     "description": "SSE 流式响应",
                     "content": {
                         "text/event-stream": {
-                            "example": 'data: {"type": "event", "kind": "run_started", ...}\n\ndata: {"type": "result", ...}\n\ndata: [DONE]\n\n',
+                            "example": 'data: {"type": "event", "kind": "run_started", ...}\n\ndata: {"type": "answer_chunk", ...}\n\ndata: {"type": "result", ...}\n\ndata: [DONE]\n\n',
                         }
                     },
                 }
@@ -639,7 +639,7 @@ class HTTPServer:
             initial_search = plan_initial_knowledge_search(body.query, body.top_k, allow_web=body.allow_web)
 
             async def event_generator():
-                # 转发同一次问答的进度和最终结果，结束后发送 SSE 结束标记。
+                # 转发问答进度、答案条目和最终结果，结束后发送 SSE 结束标记。
                 try:
                     async with aclosing(rag_service.query_stream(
                         query=body.query, knowledge_base_ids=allowed, top_k=body.top_k,

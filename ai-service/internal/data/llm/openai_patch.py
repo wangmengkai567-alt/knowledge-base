@@ -7,13 +7,16 @@ internal/data/llm/openai_patch.py — OpenAI 兼容 LLM 实现
 
 from __future__ import annotations
 
+import json
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 
 import httpx
 
+from internal.biz.answer_stream import active_answer_delta
 from internal.biz.entity import ChatResult
 from internal.biz.repo import LLMProvider
 from internal.biz.tool_types import ToolCall
+from internal.streaming.sse import read_sse_data
 from pkg.errors.base import LLMError
 from pkg.errors.codes import ErrorCode
 
@@ -119,39 +122,32 @@ class OpenAILLM(LLMProvider):
                 tools=tools, tool_choice=tool_choice,
                 parallel_tool_calls=False, enable_thinking=False,
             )
-        if response_format is not None:
-            payload.update(response_format=response_format, enable_thinking=False)
         try:
             if self._client is None:
                 # 模型接口逐次使用 Bearer 鉴权，连接复用时仍隔离上游 Cookie。
                 cookies = CookieJar(policy=DefaultCookiePolicy(allowed_domains=()))
                 self._client = httpx.AsyncClient(timeout=self._timeout, cookies=cookies)
-            response = await self._client.post(
-                f"{self._base_url}/chat/completions",
-                json=payload,
-                headers={"Authorization": f"Bearer {self._api_key}"},
-            )
-            if response.status_code != 200:
-                # 不把供应商响应原文（可能回显私有提示或密钥）放进错误或日志。
-                raise LLMError(
-                    reason=("LLM_AUTHORIZATION_FAILED" if response.status_code in (401, 403)
-                            else "LLM_RATE_LIMITED" if response.status_code == 429
-                            else "LLM_DEPENDENCY_ERROR"),
-                    message=f"LLM API 返回 HTTP {response.status_code}",
-                )
-            data = response.json()
+            url = f"{self._base_url}/chat/completions"
+            headers = {"Authorization": f"Bearer {self._api_key}"}
+            if response_format is not None:
+                payload.update(response_format=response_format, enable_thinking=False, stream=True,
+                               stream_options={"include_usage": True})
+                data = await self._read_answer_stream(self._client, url, payload, headers)
+            else:
+                response = await self._client.post(url, json=payload, headers=headers)
+                self._check_status(response.status_code)
+                data = response.json()
             reported = data.get("usage") if isinstance(data, dict) else None
-            keys = ("prompt_tokens", "completion_tokens", "total_tokens")
-            known = isinstance(reported, dict) and all(type(reported.get(key)) is int and reported[key] >= 0 for key in keys)
+            usage_metadata = self._usage_metadata(reported)
             # 工具问答必须取得实际消耗，不能用估算值替代供应商的结算数据。
-            if (tools or response_format is not None) and not known:
+            if (tools or response_format is not None) and not usage_metadata:
                 raise LLMError(reason="LLM_USAGE_UNKNOWN", message="模型未返回完整实际用量")
             try:
                 return self._parse_result(data, tools, tool_choice, require_usage=response_format is not None)
             except (KeyError, IndexError, TypeError, ValueError) as exc:
                 # 错误输出也必须保留已发生的消耗，不重试或修复输出。
                 raise LLMError(reason="INVALID_LLM_RESPONSE", message="模型响应结构无效",
-                               metadata={"reported_usage": {key: reported[key] for key in keys}} if known else {}) from exc
+                               metadata=usage_metadata) from exc
         except httpx.TimeoutException as exc:
             raise LLMError(
                 code=ErrorCode.LLM_TIMEOUT, reason="LLM_TIMEOUT", message="模型请求超时"
@@ -160,6 +156,76 @@ class OpenAILLM(LLMProvider):
             raise LLMError(reason="LLM_DEPENDENCY_ERROR", message="模型服务连接失败") from exc
         except (KeyError, IndexError, TypeError, ValueError) as exc:
             raise LLMError(reason="INVALID_LLM_RESPONSE", message="模型响应结构无效") from exc
+
+    @staticmethod
+    def _check_status(status: int) -> None:
+        if status != 200:
+            # 供应商响应正文可能包含私有提示，只披露 HTTP 状态。
+            reason = ("LLM_AUTHORIZATION_FAILED" if status in (401, 403)
+                      else "LLM_RATE_LIMITED" if status == 429 else "LLM_DEPENDENCY_ERROR")
+            raise LLMError(reason=reason, message=f"LLM API 返回 HTTP {status}")
+
+    @staticmethod
+    def _usage_metadata(usage: object) -> dict:
+        keys = ("prompt_tokens", "completion_tokens", "total_tokens")
+        if isinstance(usage, dict) and all(type(usage.get(key)) is int and usage[key] >= 0 for key in keys):
+            return {"reported_usage": {key: usage[key] for key in keys}}
+        return {}
+
+    async def _read_answer_stream(
+        self, client: httpx.AsyncClient, url: str, payload: dict, headers: dict[str, str],
+    ) -> dict:
+        """交付收到的正文增量，收到结束标记后交回完整 JSON 和供应商用量。"""
+        preview = active_answer_delta.get()
+        chunks: list[str] = []
+        usage = finish = None
+        model = self._model
+        try:
+            async with client.stream("POST", url, json=payload, headers=headers) as response:
+                self._check_status(response.status_code)
+                if response.headers.get("content-type", "").split(";", 1)[0].lower() != "text/event-stream":
+                    raise ValueError("unexpected content type")
+                async for frame in read_sse_data(response.aiter_lines()):
+                    if frame == "[DONE]":
+                        if finish is None:
+                            raise ValueError("missing finish reason")
+                        return {"model": model, "usage": usage, "choices": [
+                            {"message": {"content": "".join(chunks)}, "finish_reason": finish},
+                        ]}
+                    packet = json.loads(frame)
+                    if not isinstance(packet, dict) or packet.get("error"):
+                        raise ValueError("invalid stream frame")
+                    model = packet.get("model") or model
+                    if packet.get("usage") is not None:
+                        usage = packet["usage"]
+                    choices = packet.get("choices")
+                    if not isinstance(choices, list) or len(choices) > 1:
+                        raise ValueError("invalid stream choices")
+                    if not choices:
+                        continue
+                    choice = choices[0]
+                    delta = choice["delta"]
+                    if not isinstance(delta, dict) or delta.get("tool_calls") or finish is not None:
+                        raise ValueError("unexpected streaming delta")
+                    finish = choice.get("finish_reason")
+                    content = delta.get("content")
+                    if content is None:
+                        continue
+                    if not isinstance(content, str):
+                        raise ValueError("invalid streaming content")
+                    chunks.append(content)
+                    if preview is not None and content:
+                        preview(content)
+            raise ValueError("stream ended without DONE")
+        except httpx.TimeoutException as exc:
+            raise LLMError(code=ErrorCode.LLM_TIMEOUT, reason="LLM_TIMEOUT", message="模型请求超时",
+                           metadata=self._usage_metadata(usage)) from exc
+        except httpx.HTTPError as exc:
+            raise LLMError(reason="LLM_DEPENDENCY_ERROR", message="模型服务连接失败",
+                           metadata=self._usage_metadata(usage)) from exc
+        except (KeyError, TypeError, ValueError) as exc:
+            raise LLMError(reason="INVALID_LLM_RESPONSE", message="模型流式响应不完整或格式无效",
+                           metadata=self._usage_metadata(usage)) from exc
 
     # 校验模型返回的正文、工具调用和用量是否一致，再构造统一对话结果。
     def _parse_result(

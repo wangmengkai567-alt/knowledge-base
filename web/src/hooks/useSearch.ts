@@ -20,6 +20,7 @@ export function useSearch() {
   const rawHits = ref<SearchHit[]>([])
   const allHits = ref<SearchHit[]>([])
   const answer = ref('')
+  const answerPreview = ref('')
   const sources = ref<RagSource[]>([])
   const webDirectory = ref<WebDirectoryEntry[]>([])
   const error = ref('')
@@ -67,6 +68,7 @@ export function useSearch() {
     submitted.value = null
     error.value = ''
     answer.value = ''
+    answerPreview.value = ''
     sources.value = []
     webDirectory.value = []
     rawHits.value = []
@@ -85,6 +87,7 @@ export function useSearch() {
     status.value = result.status
     stopReason.value = result.stopReason
     explorationStopReason.value = result.explorationStopReason
+    answerPreview.value = ''
     answer.value = result.answer
     sources.value = result.sources
     webDirectory.value = result.webDirectory
@@ -123,6 +126,7 @@ export function useSearch() {
   function cancel() {
     if (!loading.value || status.value !== 'running') return
     abort?.abort()
+    answerPreview.value = ''
     loading.value = false
     status.value = 'cancelled'
     stopReason.value = 'user_cancelled'
@@ -174,14 +178,23 @@ export function useSearch() {
             status.value = message.event.data.status as RunStatus
             stopReason.value = String(message.event.data.stop_reason)
             explorationStopReason.value = String(message.event.data.exploration_stop_reason)
+            if (!['completed', 'insufficient', 'budget_exhausted'].includes(status.value)) answerPreview.value = ''
           }
           if (message.sources) {
             sources.value = message.sources
             rawHits.value = message.results!
             recompute()
           }
+        } else if (message.type === 'answer_chunk') {
+          const first = !answerPreview.value
+          if (message.sources) sources.value = message.sources
+          answerPreview.value = first ? message.text : answerPreview.value + '\n\n' + message.text
+          if (first) void nextTick(() => {
+            if (isActive() && answerPreview.value) {
+              performance.measure('rag-first-answer-rendered', { start: submittedAt, detail: { run_id: message.runId } })
+            }
+          })
         } else {
-          // 过程事件只展示进度与资料，最终 result 到达后才更新完整答案与用量。
           showResult(message.result)
           generatedAt.value = new Date().toISOString()
           recordLatency(message.result.status)
@@ -195,6 +208,7 @@ export function useSearch() {
       if (!isActive()) return
       error.value = cause instanceof Error ? cause.message : '问答连接失败'
       answer.value = ''
+      answerPreview.value = ''
       status.value = null
       recordLatency('client_error')
     } finally {
@@ -206,6 +220,6 @@ export function useSearch() {
   }
   watch(() => [filters.fileTypes.join(','), filters.timeRange, sort.value], recompute)
   onUnmounted(() => abort?.abort())
-  return { loading, restoring, restoreError, viewingSaved, submitted, allHits, answer, sources, webDirectory, error, generatedAt,
+  return { loading, restoring, restoreError, viewingSaved, submitted, allHits, answer, answerPreview, sources, webDirectory, error, generatedAt,
     runId, status, stopReason, explorationStopReason, events, usage, cancel, filters, sort, page, pageSize, run, restore, clear, setPage, changeSize }
 }

@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
 # 标识最终答案的数据格式，供接口响应和本地运行记录保持一致。
 ANSWER_CONTRACT_VERSION = 4
+MAX_ANSWER_CLAIMS = 8
 # 最终回答的格式与引用提示词。
 FINAL_ANSWER_INSTRUCTIONS = """最终只输出 Schema 规定的 status/claims/missing，不增加 answer、总结或备注。
 claims 每条是一段事实：text 不写换行、来源引用或代码围栏。evidence_ids 只选择最终资料目录 sources[].evidence 中直接支持本条事实的 E 编号，不能填写 citation_id、原文 quote 或代码字符串。
@@ -49,7 +50,7 @@ class AnswerPayload(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     status: Literal["answered", "insufficient"]
-    claims: list[AnswerClaim] = Field(max_length=8)
+    claims: list[AnswerClaim] = Field(max_length=MAX_ANSWER_CLAIMS)
     missing: list[MissingTopic] = Field(max_length=5)
 
     @model_validator(mode="after")

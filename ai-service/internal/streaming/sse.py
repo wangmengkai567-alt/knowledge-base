@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import json
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterable, AsyncIterator
 
 
 def format_sse_data(data: dict | str) -> str:
@@ -21,3 +25,16 @@ def format_sse_data(data: dict | str) -> str:
 
 # 流结束标记
 SSE_DONE = "data: [DONE]\n\n"
+
+async def read_sse_data(lines: AsyncIterable[str]) -> AsyncIterator[str]:
+    """按 SSE 空行分帧，合并同一帧中的多条 data 行。"""
+    data: list[str] = []
+    async for line in lines:
+        if not line:
+            if data:
+                yield "\n".join(data)
+                data.clear()
+        else:
+            field, _, value = line.partition(":")
+            if field == "data":
+                data.append(value.removeprefix(" "))

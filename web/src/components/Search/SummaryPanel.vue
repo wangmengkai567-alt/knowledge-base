@@ -32,6 +32,7 @@ const previewSegments = computed(() => selected.value?.sourceType === 'knowledge
   ? selected.value.segments.map(segment => ({ ...segment, html: renderMarkdown(segment.content) }))
   : [])
 watch(() => props.runId, () => { selected.value = null })
+watch(() => props.answer, (answer) => { if (!answer) selected.value = null })
 const answerHtml = computed(() => renderAnswer(props.answer, props.runId, props.sources.map(s => s.citationId)))
 const answerTitle = computed(() => props.query.replace(/[？?]+$/g, '').trim() || '根据资料生成的回答')
 const generatedLabel = computed(() => props.generatedAt ? formatDate(props.generatedAt, true) : '')
@@ -146,13 +147,13 @@ async function copyAnswer() {
       <div class="min-w-0 flex-1">
         <h2 class="qa-card__title">{{ answerTitle }}</h2>
         <p class="qa-card__status" role="status" aria-live="polite">
-          {{ loading ? progressLabel : error ? '连接失败' : statusLabel }}
+          {{ loading ? (answer ? '正在生成回答' : progressLabel) : error ? '连接失败' : statusLabel }}
           <span v-if="loading" class="status-dots"><i /><i /><i /></span>
         </p>
       </div>
       <div class="qa-card__tools">
         <el-button v-if="loading" size="small" :disabled="status !== 'running'" @click="emit('cancel')">停止</el-button>
-        <button class="icon-btn" type="button" :disabled="!answer" aria-label="复制回答" @click="copyAnswer">
+        <button class="icon-btn" type="button" :disabled="loading || !answer" aria-label="复制回答" @click="copyAnswer">
           <el-icon><CopyDocument /></el-icon>
         </button>
         <button v-if="!readOnly" class="icon-btn" type="button" :disabled="loading" aria-label="重新生成" @click="emit('regenerate')">
@@ -200,8 +201,8 @@ async function copyAnswer() {
       <el-alert v-if="error" :title="error" type="error" :closable="false" class="mb-3" />
       <el-alert v-else-if="!loading && status && status !== 'completed'" :title="statusLabel"
         :description="reasons[stopReason] || '本次执行已结束，可重新提问。'" :type="noticeType" :closable="false" class="mb-3" />
-      <div v-if="loading" class="space-y-3 py-2">
-        <p class="text-xs text-ink-400">回答将在引用检查后显示</p>
+      <div v-if="loading && !answer" class="space-y-3 py-2">
+        <p class="text-xs text-ink-400">正在生成并核验回答</p>
         <div class="skeleton h-4 w-3/4" /><div class="skeleton h-4 w-full" />
       </div>
       <p v-if="!loading && explorationStopReason" class="mb-2 text-xs text-ink-500">停止取证：{{ reasons[explorationStopReason] || explorationStopReason }}</p>

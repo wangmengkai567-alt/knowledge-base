@@ -215,21 +215,36 @@ class RAGService:
         return response_dto(await self._execute(**kwargs))
 
     async def query_stream(self, **kwargs) -> AsyncIterator[dict]:
-        """同一次执行经队列推送过程事件，保存快照后再发送最终结果；答案一次发布。"""
+        """推送过程和临时答案条目，完整校验并保存后再发送终态。"""
         queue: asyncio.Queue[dict | None] = asyncio.Queue()
+        sent_answer_sources = False
+
+        def send(run: AnswerRun, payload: dict) -> None:
+            queue.put_nowait({
+                "version": 6, "tool_contract_version": 3, "answer_contract_version": ANSWER_CONTRACT_VERSION,
+                "run_id": run.run_id, "counting": run.counting, **payload,
+            })
 
         def emit(run: AnswerRun, event: RunEvent) -> None:
             """把运行事件放入异步队列；来源更新事件同时转换引用和检索结果的接口结构。"""
-            payload = {"type": "event", "version": 6, "tool_contract_version": 3, "answer_contract_version": ANSWER_CONTRACT_VERSION, "run_id": run.run_id, "counting": run.counting, **asdict(event)}
+            payload = {"type": "event", **asdict(event)}
             if event.kind == "sources_updated":
                 payload["data"] = {
                     **event.data,
                     "sources": [source_dto(source).model_dump() for source in run.sources],
                     "retrieval_results": [retrieval_dto(hit).model_dump() for hit in retrieval_results(run)],
                 }
-            queue.put_nowait(payload)
+            send(run, payload)
 
-        task = asyncio.create_task(self._execute(**kwargs, on_event=emit))
+        def emit_answer_chunk(run: AnswerRun, text: str) -> None:
+            nonlocal sent_answer_sources
+            payload = {"type": "answer_chunk", "text": text}
+            if not sent_answer_sources:
+                payload["sources"] = [source_dto(source).model_dump() for source in run.sources]
+                sent_answer_sources = True
+            send(run, payload)
+
+        task = asyncio.create_task(self._execute(**kwargs, on_event=emit, on_answer_chunk=emit_answer_chunk))
         # 任务成功或异常都会唤醒消费者；队列结束后 await task 才取得结果或抛出错误。
         task.add_done_callback(lambda _: queue.put_nowait(None))
         try:

@@ -22,7 +22,7 @@ const route = useRoute()
 const router = useRouter()
 const knowledge = useKnowledgeStore()
 const handoff = useQuestionHandoffStore()
-const { loading, restoring, restoreError, viewingSaved, submitted, allHits, answer, sources, webDirectory, error, generatedAt, runId, status,
+const { loading, restoring, restoreError, viewingSaved, submitted, allHits, answer, answerPreview, sources, webDirectory, error, generatedAt, runId, status,
   stopReason, explorationStopReason, events, usage, cancel, filters, sort, page, pageSize, run, restore, clear,
   setPage, changeSize } = useSearch()
 
@@ -158,7 +158,7 @@ const emptyMessage = computed(() => {
       </dl>
       <SummaryPanel
         :query="submitted.query"
-        :answer="answer"
+        :answer="answer || answerPreview"
         :sources="sources"
         :web-directory="webDirectory"
         :loading="loading"

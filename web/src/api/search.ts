@@ -75,6 +75,7 @@ interface SavedRunResponse {
 
 export type RagStreamHandler = (event:
   | { type: 'event'; runId: string; event: RunEvent; sources?: RagSource[]; results?: SearchHit[]; directory?: WebDirectoryEntry[] }
+  | { type: 'answer_chunk'; runId: string; text: string; sources?: RagSource[] }
   | { type: 'result'; result: RunResult }
 ) => void
 
@@ -207,6 +208,11 @@ export const searchApi = {
         }, ...(data.kind === 'sources_updated' ? {
           sources: data.data.sources.map(mapSource), results: data.data.retrieval_results.map(mapHit),
         } : {}), ...(data.kind === 'web_directory_updated' ? { directory: data.data.directory } : {}) })
+      } else if (data.type === 'answer_chunk') {
+        if (typeof data.text !== 'string' || !data.text || (data.sources !== undefined && !Array.isArray(data.sources))) {
+          throw new Error('答案条目格式无效')
+        }
+        onEvent({ type: 'answer_chunk', runId, text: data.text, sources: data.sources?.map(mapSource) })
       } else if (data.type === 'result') {
         result = mapRunResult(data)
         onEvent({ type: 'result', result })
