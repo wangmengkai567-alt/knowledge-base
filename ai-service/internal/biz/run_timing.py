@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 LatencyStage = Literal[
     "initial_model", "exploration_model", "database", "embedding", "embedding_provider",
     "recall", "rerank", "material_preparation", "material_packing", "tool_execution",
-    "final_model", "citation_check", "database_connection", "database_sql",
+    "final_model", "citation_check", "database_connection", "database_sql", "budget_measurement",
 ]
 
 

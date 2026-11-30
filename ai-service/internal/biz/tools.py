@@ -40,7 +40,7 @@ if TYPE_CHECKING:
         WebProvider,
     )
     from internal.biz.retrieval import RetrievalBiz
-    from internal.biz.token_budget import InputBudget
+    from internal.biz.token_budget import InputBudget, RequestTokenCache
 
 # run_scoped 的泛型返回类型。
 T = TypeVar("T")
@@ -177,6 +177,7 @@ class ToolSession:
     question: str = ""
     active_sources: list[AnswerSource | WebSource] = field(default_factory=list)
     final_reserve_controls: dict[str, dict] = field(default_factory=dict)
+    request_token_counts: RequestTokenCache = field(default_factory=dict, repr=False, compare=False)
 
 
 async def run_scoped(

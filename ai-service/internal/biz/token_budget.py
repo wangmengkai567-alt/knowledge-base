@@ -8,6 +8,8 @@ import re
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
+from internal.biz.run_timing import measure_latency
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -66,6 +68,10 @@ class RequestEstimate:
     estimated_input_tokens: int
 
 
+RequestTokenCache = dict[str, tuple[int, int]]
+_REQUEST_TOKEN_CACHE_SIZE = 8
+
+
 @dataclass(frozen=True)
 class InputBudget:
     """使用固定模型分词器和对话模板估算完整请求输入；估算值不代表模型实际报告用量。"""
@@ -117,8 +123,34 @@ class InputBudget:
         """先为 output_tokens 预留上下文，再与程序输入上限取较小值。"""
         return min(self.input_limit, self.context_capacity - output_tokens)
 
-    def measure(self, messages: list[dict], tools: list[dict], history: list[dict],
-                *, response_format: dict | None = None) -> RequestEstimate:
+    def _request_token_counts(
+        self, messages: list[dict], tools: list[dict], response_format: dict | None,
+        cache: RequestTokenCache | None,
+    ) -> tuple[int, int]:
+        """计量完整模板和答案 Schema，只复用同一会话中完全相同的请求。"""
+        with measure_latency("budget_measurement"):
+            key = (
+                json.dumps((messages, tools, response_format), ensure_ascii=False, separators=(",", ":"))
+                if cache is not None else ""
+            )
+            if cache is not None and key in cache:
+                return cache[key]
+
+            base = self.counter.count_text(self.render_request(messages, tools))
+            schema = 0 if response_format is None else self.counter.count_text(
+                json.dumps(response_format, ensure_ascii=False, separators=(",", ":")),
+            )
+            counts = (base + schema, schema)
+            if cache is not None:
+                if len(cache) >= _REQUEST_TOKEN_CACHE_SIZE:
+                    del cache[next(iter(cache))]
+                cache[key] = counts
+            return counts
+
+    def measure(
+        self, messages: list[dict], tools: list[dict], history: list[dict], *,
+        response_format: dict | None = None, cache: RequestTokenCache | None = None,
+    ) -> RequestEstimate:
         """按模型模板估算完整输入，返回内容计数、模板差值、安全余量及合计 token 数。"""
         messages = [*history, *messages]
         content = sum(self.counter.count_text(message.get("content") or "") for message in messages)
@@ -128,22 +160,19 @@ class InputBudget:
                 content += self.counter.count_text(call["function"]["arguments"])
         if tools:
             content += self.counter.count_text(json.dumps(tools, ensure_ascii=False, separators=(",", ":")))
-        base = self.counter.count_text(self.render_request(messages, tools))
-        if response_format is not None:
-            schema = self.counter.count_text(json.dumps(response_format, ensure_ascii=False, separators=(",", ":")))
-            content += schema
-            base += schema
+        base, schema = self._request_token_counts(messages, tools, response_format, cache)
+        content += schema
         # 残差包括模板标记及相邻内容的 BPE 合并差异，不重复编码 HTTP JSON 转义。
         protocol = base - content
         safety = math.ceil(base * self.safety_ratio) + self.fixed_reserve_tokens
         return RequestEstimate(content, protocol, safety, base + safety)
 
-    def estimate(self, messages: list[dict], tools: list[dict], history: list[dict],
-                 *, response_format: dict | None = None) -> int:
+    def estimate(
+        self, messages: list[dict], tools: list[dict], history: list[dict], *,
+        response_format: dict | None = None, cache: RequestTokenCache | None = None,
+    ) -> int:
         """返回 measure 计算的输入总估算值，包含模板差值与安全余量。"""
-        base = self.counter.count_text(self.render_request([*history, *messages], tools))
-        if response_format is not None:
-            base += self.counter.count_text(json.dumps(response_format, ensure_ascii=False, separators=(",", ":")))
+        base, _ = self._request_token_counts([*history, *messages], tools, response_format, cache)
         return base + math.ceil(base * self.safety_ratio) + self.fixed_reserve_tokens
 
 

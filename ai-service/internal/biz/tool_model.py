@@ -83,7 +83,9 @@ class ToolModel:
         projected = deepcopy(self.request_messages(messages, session, final=final))
         definitions = [] if final else deepcopy(self.executor.definitions(session.scope))
         response_format = deepcopy(ANSWER_RESPONSE_FORMAT) if final else None
-        estimate = self._budget.measure(projected, definitions, [], response_format=response_format)
+        estimate = self._budget.measure(
+            projected, definitions, [], response_format=response_format, cache=session.request_token_counts,
+        )
         return PreparedRequest(projected, definitions, response_format, max_tokens, temperature, estimate)
 
     async def request_action(self, request: PreparedRequest, session: ToolSession) -> ChatResult:
@@ -208,7 +210,10 @@ class ToolModel:
         """按实际请求投影估算；探索计入工具定义，最终生成计入答案 JSON 约束。"""
         projected = self.request_messages(messages, session, final=final)
         tools = [] if final else self.executor.definitions(session.scope)
-        return self._budget.estimate(projected, tools, [], response_format=ANSWER_RESPONSE_FORMAT if final else None)
+        return self._budget.estimate(
+            projected, tools, [], response_format=ANSWER_RESPONSE_FORMAT if final else None,
+            cache=session.request_token_counts,
+        )
 
     def estimate_final_reserve(self, messages: list[dict], session: ToolSession, controls: list[dict]) -> int:
         projected = self.request_messages([*messages, controls[0]], session, final=True)
@@ -225,7 +230,9 @@ class ToolModel:
             )
         selected = session.final_reserve_controls[prefix]
         projected[0] = {"role": "system", "content": prefix + selected["content"]}
-        return self._budget.estimate(projected, [], [], response_format=ANSWER_RESPONSE_FORMAT)
+        return self._budget.estimate(
+            projected, [], [], response_format=ANSWER_RESPONSE_FORMAT, cache=session.request_token_counts,
+        )
 
     @staticmethod
     def validate_history(messages: list[dict]) -> None:
