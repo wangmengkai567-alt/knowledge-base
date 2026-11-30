@@ -1012,30 +1012,33 @@ p, span, small, li, dt, dd, time {
 }
 
 /* Agent 执行时间线（真实事件驱动） */
+.agent-timeline-scroll {
+  min-height: 82px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-color: rgba(120, 140, 220, 0.32) transparent;
+  scrollbar-width: thin;
+}
+.agent-timeline-scroll::-webkit-scrollbar { height: 6px; }
+.agent-timeline-scroll::-webkit-scrollbar-thumb { background: rgba(120, 140, 220, 0.3); border-radius: 99px; }
 .agent-timeline {
+  --agent-step-width: 108px;
+  --agent-timeline-gutter: 4px;
   position: relative;
   display: flex;
   flex-direction: row;
   align-items: stretch;
   gap: 0;
+  width: max-content;
   margin: 0;
-  padding: 24px 4px 4px;
-  max-width: 100%;
-  min-height: 82px;
-  overflow-x: auto;
-  overflow-y: hidden;
+  padding: 24px var(--agent-timeline-gutter) 4px;
   list-style: none;
-  scrollbar-color: rgba(120, 140, 220, 0.32) transparent;
-  scrollbar-width: thin;
 }
-.agent-timeline::-webkit-scrollbar { height: 6px; }
-.agent-timeline::-webkit-scrollbar-thumb { background: rgba(120, 140, 220, 0.3); border-radius: 99px; }
 .agent-timeline::before {
   content: '';
   position: absolute;
-  left: 38px;
-  right: 38px;
-  top: 17px;
+  inset-inline: calc(var(--agent-timeline-gutter) + var(--agent-step-width) / 2);
+  top: 15px;
   height: 2px;
   border-radius: 99px;
   background: linear-gradient(90deg, rgba(102, 85, 255, 0.75), rgba(0, 200, 255, 0.55), rgba(168, 85, 247, 0.4));
@@ -1046,7 +1049,8 @@ p, span, small, li, dt, dd, time {
 .agent-step {
   position: relative;
   display: flex;
-  flex: 0 0 108px;
+  flex: 0 0 var(--agent-step-width);
+  min-width: 0;
   flex-direction: column-reverse;
   align-items: center;
   gap: 3px;

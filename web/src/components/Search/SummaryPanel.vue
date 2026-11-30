@@ -176,17 +176,19 @@ async function copyAnswer() {
           </div>
           <span v-if="loading" class="status-dots"><i /><i /><i /></span>
         </div>
-        <ol class="agent-timeline">
-          <li
-            v-for="step in agentSteps"
-            :key="step.sequence"
-            class="agent-step"
-            :class="{ 'is-current': step.status === 'current', 'is-done': step.status === 'done', 'is-failed': step.status === 'failed' }"
-          >
-            <span class="agent-step__time">{{ step.time }}s</span>
-            <span>{{ step.label }}</span>
-          </li>
-        </ol>
+        <div class="agent-timeline-scroll">
+          <ol class="agent-timeline">
+            <li
+              v-for="step in agentSteps"
+              :key="step.sequence"
+              class="agent-step"
+              :class="{ 'is-current': step.status === 'current', 'is-done': step.status === 'done', 'is-failed': step.status === 'failed' }"
+            >
+              <span class="agent-step__time">{{ step.time }}s</span>
+              <span>{{ step.label }}</span>
+            </li>
+          </ol>
+        </div>
       </section>
       <details v-if="webDirectory.length" class="web-dir mb-3 text-xs text-ink-500">
         <summary class="cursor-pointer">发现的网页 · {{ webDirectory.length }} 个</summary>
