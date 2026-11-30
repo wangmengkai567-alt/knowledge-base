@@ -30,6 +30,7 @@ class KnowledgeBaseBiz:
         document_repo: DocumentRepo,
         document_biz: DocumentBiz,
         default_embedding_model: str = "",
+        account_embedding_name=None,
         default_chunk_size: int = 500,
         default_chunk_overlap: int = 50,
         default_kb_name: str = "默认知识库",
@@ -39,9 +40,15 @@ class KnowledgeBaseBiz:
         self._document_repo = document_repo
         self._document_biz = document_biz
         self._default_embedding_model = default_embedding_model
+        self._account_embedding_name = account_embedding_name
         self._default_chunk_size = default_chunk_size
         self._default_chunk_overlap = default_chunk_overlap
         self._default_kb_name = default_kb_name
+
+    async def _embedding_name(self, user_id: int) -> str:
+        if self._account_embedding_name is not None:
+            return await self._account_embedding_name(user_id)
+        return self._default_embedding_model
 
     async def list_knowledge_bases(self, user_id: int) -> list[KnowledgeBase]:
         """补齐知识库目录后，仅返回 owner_id 与当前用户一致的知识库。"""
@@ -89,7 +96,7 @@ class KnowledgeBaseBiz:
             icon=icon,
             status=KbStatus.NORMAL,
             owner_id=user_id,
-            embedding_model=self._default_embedding_model,
+            embedding_model=await self._embedding_name(user_id),
             chunk_strategy="recursive",
             chunk_size=self._default_chunk_size,
             chunk_overlap=self._default_chunk_overlap,
@@ -157,7 +164,7 @@ class KnowledgeBaseBiz:
                 name=self._default_kb_name,
                 description="系统默认知识库",
                 owner_id=user_id,
-                embedding_model=self._default_embedding_model,
+                embedding_model=await self._embedding_name(user_id),
                 chunk_strategy="recursive",
                 chunk_size=self._default_chunk_size,
                 chunk_overlap=self._default_chunk_overlap,
@@ -173,7 +180,7 @@ class KnowledgeBaseBiz:
                 name=f"知识库 #{kb_id}",
                 description="由存量文档自动回填",
                 owner_id=owner_id,
-                embedding_model=self._default_embedding_model,
+                embedding_model=await self._embedding_name(owner_id),
                 chunk_strategy="recursive",
                 chunk_size=self._default_chunk_size,
                 chunk_overlap=self._default_chunk_overlap,

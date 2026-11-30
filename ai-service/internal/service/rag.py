@@ -87,7 +87,7 @@ def response_dto(run: AnswerRun) -> RAGQueryResponse:
 # 对外提供同步和流式问答，统一保存执行记录并管理过期记录的清理任务。
 class RAGService:
     def __init__(
-        self, rag_biz: RAGBiz, run_store: LocalAnswerRunStore, *,
+        self, rag_biz: RAGBiz | None, run_store: LocalAnswerRunStore, *,
         rerank_available: bool = False, rerank_default: bool = True,
     ) -> None:
         """注入问答编排业务和本地运行快照存储，初始化后台清理任务引用。"""
@@ -104,7 +104,7 @@ class RAGService:
             raise APIError(
                 code=ErrorCode.INVALID_REQUEST,
                 reason="RERANK_UNAVAILABLE",
-                message="当前问答服务未启用重排",
+                message="当前账号未配置可用的 Rerank 模型，请查看「模型设置」",
             )
         return self.rerank_default if requested is None else requested
 
@@ -147,6 +147,7 @@ class RAGService:
         # 再等待模型/工具清理和快照保存，避免留下后台运行。
         with anyio.CancelScope(shield=True):
             try:
+                assert self._rag_biz is not None
                 return await self._rag_biz.query(**kwargs, on_event=observe)
             finally:
                 if observed is not None:

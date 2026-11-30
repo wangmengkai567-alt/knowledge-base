@@ -111,8 +111,8 @@ export function post<T>(url: string, data?: any, config?: AxiosRequestConfig): R
 }
 
 /** PATCH：直接返回后端裸数据 */
-export function patch<T>(url: string, data?: any): R<T> {
-  return withRetry(() => http.patch(url, data).then((r: any) => r as T))
+export function patch<T>(url: string, data?: any, config?: AxiosRequestConfig): R<T> {
+  return withRetry(() => http.patch(url, data, config).then((r: any) => r as T))
 }
 
 /** DELETE：直接返回后端裸数据 */

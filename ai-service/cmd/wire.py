@@ -8,24 +8,17 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import redis.asyncio as aioredis
 import structlog
-from fastapi import FastAPI
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
-from internal.biz.answer_run import RunLimits
 from internal.biz.auth import AuthBiz
 from internal.biz.chunk import ChunkBiz
 from internal.biz.document import DocumentBiz
 from internal.biz.embedding import EmbeddingBiz
 from internal.biz.ingestion import IngestionBiz
 from internal.biz.knowledge_base import KnowledgeBaseBiz
-from internal.biz.rag import RAGBiz
-from internal.biz.retrieval import RetrievalBiz
-from internal.biz.token_budget import InputBudget
-from internal.biz.tool_model import ToolModel
-from internal.biz.tools import ReadOnlyToolExecutor
 from internal.conf.config import AppConfig, get_settings
 from internal.conf.logging import setup_logging
 from internal.data.answer_runs import LocalAnswerRunStore
@@ -33,37 +26,32 @@ from internal.data.chunk.factory import create_chunk_repo
 from internal.data.chunker.factory import create_text_chunker
 from internal.data.database import create_engine, create_session_factory
 from internal.data.document.factory import create_document_repo
-from internal.data.embedding.cache import CachedEmbeddingProvider
-from internal.data.embedding.factory import create_embedding_provider
 from internal.data.keyword.factory import create_keyword_store
 from internal.data.knowledge_base.factory import create_knowledge_base_repo
-from internal.data.llm.factory import create_llm_provider
+from internal.data.legacy_models import legacy_model_settings
+from internal.data.model_settings import AccountModelStore
 from internal.data.parser.factory import create_document_parser
-from internal.data.reranker.factory import create_reranker
-from internal.data.retriever.factory import create_retriever
 from internal.data.storage.factory import create_file_storage_repo
-from internal.data.token_counter import ModelTokenCounter
 from internal.data.user.factory import create_user_repo
 from internal.data.vector_store.factory import create_vector_store
-from internal.data.web.access import PublicWeb
-from internal.data.web.html_reader import HTMLPageReader
-from internal.data.web.tavily import TavilySearch
 from internal.prompt.manager import PromptManager
 from internal.server.http import HTTPServer
 from internal.server.middleware.rate_limit import RateLimitSettings, create_rate_limiter
+from internal.service.account_runtime import AccountRuntime
 from internal.service.auth import AuthService
 from internal.service.chunk import ChunkService
 from internal.service.document import DocumentService
 from internal.service.knowledge_base import KnowledgeBaseService
 from internal.service.rag import RAGService
-from internal.service.retrieval import RetrievalService
 from pkg.session import SessionManager
+
+if TYPE_CHECKING:
+    from fastapi import FastAPI
 
 logger = structlog.get_logger()
 
 
 def _create_redis_client(redis_url: str) -> aioredis.Redis:
-    
     """创建供会话与限流共用的 Redis 客户端；开发环境安装 fakeredis 时使用内存模拟客户端。"""
     if os.environ.get("AI_ENV") == "dev":
         try:
@@ -127,49 +115,10 @@ def create_app() -> FastAPI:
     prompt_manager = PromptManager(template_dir=settings.prompt.template_dir)
     prompt_manager.load_all()
 
-    llm_provider = create_llm_provider(
-        provider=settings.llm.provider,
-        base_url=settings.llm.base_url,
-        api_key=settings.llm.api_key,
-        model=settings.llm.chat_model,
-        temperature=settings.llm.temperature,
-        max_tokens=settings.llm.max_tokens,
-        timeout=settings.llm.timeout,
-        keep_alive=settings.llm.keep_alive,
-    )
-    logger.info(
-        "llm_provider_initialized",
-        provider=settings.llm.provider,
-        model=settings.llm.chat_model,
-        is_mock=llm_provider.is_mock,
-    )
-
-    # ── Embedding 链路 ──
-    embedding_provider = CachedEmbeddingProvider(
-        create_embedding_provider(
-            provider=settings.embedding.provider,
-            base_url=settings.embedding.base_url,
-            api_key=settings.embedding.api_key,
-            model=settings.embedding.model,
-            dimension=settings.embedding.dimension,
-            timeout=settings.embedding.timeout,
-            keep_alive=settings.embedding.keep_alive,
-            max_concurrency=settings.embedding.max_concurrency,
-        )
-    )
-    logger.info(
-        "embedding_provider_initialized",
-        provider=settings.embedding.provider,
-        model=settings.embedding.model,
-        dimension=settings.embedding.dimension,
-        query_cache_entries=1024,
-    )
     vector_store = create_vector_store(
         provider=settings.vector_store.provider,
         session_factory=session_factory,
-        dimension=settings.embedding.dimension,
     )
-
 
     # 仅当启用 hybrid 检索时创建，避免纯向量场景的内存开销。
     keyword_store = None
@@ -184,9 +133,31 @@ def create_app() -> FastAPI:
             b=settings.keyword_store.bm25_b,
         )
 
+    run_store = LocalAnswerRunStore(Path(__file__).resolve().parents[1] / "data" / "answer-runs")
+    accounts = AccountModelStore(session_factory, settings.storage.upload_dir)
+    kb_repo = create_knowledge_base_repo(session_factory)
+    runtime = AccountRuntime(
+        settings, accounts, session_factory, keyword_store, chunk_repo, document_repo, kb_repo,
+        text_chunker, prompt_manager, run_store,
+    )
+    rag_service = RAGService(
+        None, run_store, rerank_available=settings.rag.rerank_enabled,
+        rerank_default=settings.rag.rerank_default,
+    )
+
+    async def initialize_models() -> None:
+        await accounts.initialize()
+        email = settings.model_settings_import_email.strip().lower()
+        if email and await accounts.import_legacy(email, lambda: legacy_model_settings(settings)):
+            logger.info("legacy_model_settings_imported")
+
+    async def build_vectors(account, document_ids, session):
+        await runtime.rebuild(account, document_ids, embedding_biz, session)
+
     embedding_biz = EmbeddingBiz(
         chunk_repo=chunk_repo,
-        embedding_provider=embedding_provider,
+        embedding_provider=None,
+        account_embedding=runtime.embedding_for,
         vector_store=vector_store,
         batch_size=settings.embedding.batch_size,
         keyword_store=keyword_store,
@@ -210,113 +181,22 @@ def create_app() -> FastAPI:
         ingestion=ingestion,
         max_file_size=settings.security.max_request_body_size,
         on_document_delete=chunk_biz.delete_chunks,
+        account_mutation=accounts.mutation,
     )
     chunk_service = ChunkService(chunk_biz=chunk_biz, document_biz=document_biz)
     document_service = DocumentService(
         document_biz=document_biz,
     )
 
-    kb_repo = create_knowledge_base_repo(session_factory)
     kb_biz = KnowledgeBaseBiz(
         kb_repo=kb_repo,
         document_repo=document_repo,
         document_biz=document_biz,
-        default_embedding_model=settings.embedding.model,
+        account_embedding_name=accounts.embedding_name,
         default_chunk_size=settings.rag.chunk_size,
         default_chunk_overlap=settings.rag.chunk_overlap,
     )
     knowledge_base_service = KnowledgeBaseService(kb_biz=kb_biz)
-
-    # ── Retrieval 链路──
-    # ── Reranker ──
-    # 独立检索接口和问答工具使用同一个重排器实例。
-    # 开启时必须提供有效重排器；关闭时按召回分排序，重排失败由检索层直接上报。
-    reranker = None
-    if settings.rag.rerank_enabled:
-        reranker = create_reranker(
-            provider=settings.reranker.provider,
-            base_url=settings.reranker.base_url,
-            api_key=settings.reranker.api_key,
-            model=settings.reranker.model,
-            timeout=settings.reranker.timeout,
-        )
-        logger.info("reranker_initialized", provider=settings.reranker.provider)
-
-    # 根据 retriever_provider 选择 vector 或 hybrid 策略。
-    retriever = create_retriever(
-        strategy=settings.rag.retriever_provider,
-        vector_store=vector_store,
-        keyword_store=keyword_store,
-        rrf_k=settings.rag.rrf_k,
-        candidate_multiplier=settings.rag.rrf_candidate_multiplier,
-    )
-    logger.info(
-        "retriever_initialized",
-        strategy=settings.rag.retriever_provider,
-        rrf_k=settings.rag.rrf_k if settings.rag.retriever_provider == "hybrid" else None,
-        candidate_multiplier=settings.rag.rrf_candidate_multiplier if settings.rag.retriever_provider == "hybrid" else None,
-        query_expand=settings.rag.query_expand_enabled,
-        context_window=settings.rag.context_window,
-    )
-    retrieval_biz = RetrievalBiz(
-        embedding_provider=embedding_provider,
-        retriever=retriever,
-        chunk_repo=chunk_repo,
-        document_repo=document_repo,
-        # 独立检索接口和问答工具共用重排与相关性筛选规则。
-        reranker=reranker,
-        rerank_enabled=settings.rag.rerank_enabled,
-        min_relevance=settings.rag.min_relevance,
-        query_expand_enabled=settings.rag.query_expand_enabled,
-        max_query_variants=settings.rag.max_query_variants,
-        rrf_k=settings.rag.rrf_k,
-    )
-    retrieval_service = RetrievalService(retrieval_biz=retrieval_biz)
-
-    # 只读工具与有边界的问答循环共用模型、资料和授权范围。
-    budget_config = settings.token_budget
-    token_counter = ModelTokenCounter(budget_config.tokenizer_dir, model=llm_provider.model_name,
-                                      tokenizer_ref=budget_config.tokenizer_ref)
-    tool_budget = InputBudget(model=llm_provider.model_name, counter=token_counter,
-                              render_request=token_counter.render_request,
-                              tokenizer_ref=budget_config.tokenizer_ref, limits=budget_config.limits(),
-                              safety_ratio=budget_config.safety_ratio,
-                              fixed_reserve_tokens=budget_config.fixed_reserve_tokens)
-    tool_executor = ReadOnlyToolExecutor(
-        retrieval=retrieval_biz, kb_repo=kb_repo, chunk_repo=chunk_repo,
-        web=PublicWeb(
-            search=TavilySearch(
-                api_key=settings.tavily.api_key, timeout=settings.tavily.timeout,
-                search_limit=settings.tavily.search_limit,
-                counter=token_counter,
-                summary_tokens=budget_config.summary_tokens,
-            ),
-            reader=HTMLPageReader(
-                timeout=settings.web_reader.timeout,
-            ),
-        ),
-        budget=tool_budget, context_window=settings.rag.context_window,
-        document_repo=document_repo, chunker=text_chunker,
-        timeout=settings.tools.timeout,
-    )
-    tool_service = ToolModel(
-        tool_executor, llm_provider, tool_budget, model_timeout=settings.llm.timeout
-    )
-
-    # ── RAG 链路 ──
-    rag_biz = RAGBiz(
-        model=tool_service,
-        prompt_manager=prompt_manager,
-        budget=tool_budget,
-        default_rag_template=settings.prompt.default_rag_template,
-        limits=RunLimits(total_tokens=budget_config.total_tokens),
-    )
-    rag_service = RAGService(
-        rag_biz=rag_biz,
-        run_store=LocalAnswerRunStore(Path(__file__).resolve().parents[1] / "data" / "answer-runs"),
-        rerank_available=settings.rag.rerank_enabled,
-        rerank_default=settings.rag.rerank_default,
-    )
 
     # ── 请求限流器：限制一个统计窗口内的请求次数 ──
     # 开发环境使用进程内计数，其他环境使用 Redis；真正的拦截由 HTTP 限流中间件执行。
@@ -351,7 +231,6 @@ def create_app() -> FastAPI:
         document_service=document_service,
         knowledge_base_service=knowledge_base_service,
         chunk_service=chunk_service,
-        retrieval_service=retrieval_service,
         rag_service=rag_service,
         session_factory=session_factory,
         engine=engine,
@@ -361,12 +240,13 @@ def create_app() -> FastAPI:
         ingestion=ingestion,
         rebuild_vectors=(settings.vector_store.provider == "memory"),
         ensure_pgvector=(settings.vector_store.provider == "pgvector"),
-        vector_dimension=settings.embedding.dimension,
-        llm_provider=llm_provider,
+        account_models=accounts,
+        initialize_models=initialize_models,
+        account_rag=runtime.rag_for,
+        account_retrieval=runtime.retrieval_for,
+        build_account_vectors=build_vectors,
     )
-    app = http_server.create()
-    app.state.read_only_tools = tool_service
-    return app
+    return http_server.create()
 
 
 # ── 模块级变量 ──

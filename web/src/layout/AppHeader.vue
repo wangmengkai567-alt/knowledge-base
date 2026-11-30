@@ -52,6 +52,8 @@ function onCommand(cmd: string) {
   if (cmd === 'logout') {
     user.logout()
     window.location.replace('/login')
+  } else if (cmd === 'model-settings') {
+    router.push({ name: 'model-settings' })
   } else if (cmd === 'favorites') {
     router.push('/favorites')
   }
@@ -139,6 +141,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         </div>
         <template #dropdown>
           <el-dropdown-menu>
+            <el-dropdown-item command="model-settings">模型设置</el-dropdown-item>
             <el-dropdown-item command="favorites">我的收藏</el-dropdown-item>
             <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
           </el-dropdown-menu>

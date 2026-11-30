@@ -17,6 +17,7 @@ from internal.biz.entity import ChatResult
 from internal.biz.repo import LLMProvider
 from internal.biz.tool_types import ToolCall
 from internal.streaming.sse import read_sse_data
+from internal.data.model_http import model_http_options
 from pkg.errors.base import LLMError
 from pkg.errors.codes import ErrorCode
 
@@ -32,6 +33,8 @@ class OpenAILLM(LLMProvider):
         temperature: float = 0.7,
         max_tokens: int = 4096,
         timeout: int = 60,
+        public_only: bool = False,
+        native_tools: bool | None = None,
     ) -> None:
         """配置对话接口、默认温度和最大输出 token 数；timeout 单位为秒。"""
         self._base_url = base_url.rstrip("/")
@@ -40,6 +43,8 @@ class OpenAILLM(LLMProvider):
         self._temperature = temperature
         self._max_tokens = max_tokens
         self._timeout = timeout
+        self._http_options = model_http_options(public_only)
+        self._native_tools = model == "qwen3.8-flash" if native_tools is None else native_tools
         self._client: httpx.AsyncClient | None = None
 
     async def aclose(self) -> None:
@@ -55,9 +60,8 @@ class OpenAILLM(LLMProvider):
 
     @property
     def supports_native_tools(self) -> bool:
-        # 只有此模型名启用本适配器的原生工具能力；其他模型由调用前检查拒绝。
         """判断配置模型是否在本适配器已支持的原生工具调用范围内。"""
-        return self._model == "qwen3.8-flash"
+        return self._native_tools
 
     # 发起普通对话请求，返回正文和模型报告的用量。
     async def generate(
@@ -120,17 +124,19 @@ class OpenAILLM(LLMProvider):
             # 工具阶段关闭思考输出和并行调用，保持调用协议明确。
             payload.update(
                 tools=tools, tool_choice=tool_choice,
-                parallel_tool_calls=False, enable_thinking=False,
+                parallel_tool_calls=False,
             )
         try:
             if self._client is None:
                 # 模型接口逐次使用 Bearer 鉴权，连接复用时仍隔离上游 Cookie。
                 cookies = CookieJar(policy=DefaultCookiePolicy(allowed_domains=()))
-                self._client = httpx.AsyncClient(timeout=self._timeout, cookies=cookies)
+                self._client = httpx.AsyncClient(timeout=self._timeout, cookies=cookies, **self._http_options)
             url = f"{self._base_url}/chat/completions"
             headers = {"Authorization": f"Bearer {self._api_key}"}
+            if self._model == "qwen3.8-flash" and (tools or response_format is not None):
+                payload["enable_thinking"] = False
             if response_format is not None:
-                payload.update(response_format=response_format, enable_thinking=False, stream=True,
+                payload.update(response_format=response_format, stream=True,
                                stream_options={"include_usage": True})
                 data = await self._read_answer_stream(self._client, url, payload, headers)
             else:

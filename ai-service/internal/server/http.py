@@ -50,6 +50,7 @@ from api.openapi.schemas.knowledge_base import (
     KnowledgeBaseResponse,
     KnowledgeBaseUpdateRequest,
 )
+from api.openapi.schemas.model_settings import ModelSettingsView, ModelSettingsWrite
 from api.openapi.schemas.rag import RAGQueryRequest, RAGQueryResponse, SavedRAGRunResponse
 from api.openapi.schemas.retrieval import RetrievalRequest, RetrievalResponse
 from internal.biz.tool_types import ANSWER_CONTRACT_VERSION
@@ -71,7 +72,12 @@ from pkg.errors.fastapi import register_exception_handlers
 from pkg.session import SessionManager
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from internal.biz.repo import LLMProvider
+    from internal.data.model_settings import AccountModels, AccountModelStore
     from internal.service.rag import RAGService
     from internal.service.retrieval import RetrievalService
 
@@ -141,8 +147,12 @@ class HTTPServer:
         rebuild_vectors: bool = False,
         # 使用 pgvector 时：启动时幂等创建 extension + chunk_vectors。
         ensure_pgvector: bool = False,
-        vector_dimension: int = 1024,
         llm_provider: LLMProvider | None = None,
+        account_models: AccountModelStore | None = None,
+        initialize_models: Callable[[], Awaitable[None]] | None = None,
+        account_retrieval: Callable[[int], Awaitable[RetrievalService]] | None = None,
+        account_rag: Callable[[int], Awaitable[tuple[RAGService, LLMProvider]]] | None = None,
+        build_account_vectors: Callable[[AccountModels, list[int], AsyncSession], Awaitable[None]] | None = None,
     ) -> None:
         """注入 HTTP 配置和应用服务；设置数据库、限流及启动时索引处理选项。"""
         self._server_config = server_config
@@ -161,8 +171,12 @@ class HTTPServer:
         self._ingestion = ingestion
         self._rebuild_vectors = rebuild_vectors
         self._ensure_pgvector = ensure_pgvector
-        self._vector_dimension = vector_dimension
         self._llm_provider = llm_provider
+        self._account_models = account_models
+        self._initialize_models = initialize_models
+        self._account_retrieval = account_retrieval
+        self._account_rag = account_rag
+        self._build_account_vectors = build_account_vectors
 
     def _create_lifespan(self):
         """创建 lifespan 闭包 — 通过闭包捕获配置，不依赖 app.state。"""
@@ -180,15 +194,16 @@ class HTTPServer:
                 await _drop_unused_shell_columns(self._engine)
             if self._ensure_pgvector and self._engine is not None:
                 from internal.data.vector_store.pgvector import ensure_pgvector_schema
-                await ensure_pgvector_schema(
-                    self._engine,
-                    dimension=self._vector_dimension,
-                )
+                await ensure_pgvector_schema(self._engine)
+            if self._initialize_models is not None:
+                await self._initialize_models()
             # 接收请求前核实索引并重建进程内数据；单文档失败写入其阶段状态。
             # 无法列出文档或缺少必需的状态迁移时，异常向上传播并中止启动。
             if self._ingestion is not None:
                 await self._warmup_indices()
             async with AsyncExitStack() as resources:
+                if self._engine is not None:
+                    resources.push_async_callback(self._engine.dispose)
                 resources.push_async_callback(self._session_manager.close)
                 if self._llm_provider is not None:
                     resources.push_async_callback(self._llm_provider.aclose)
@@ -271,7 +286,9 @@ class HTTPServer:
             app.include_router(self._document_router())
         if self._chunk_service is not None:
             app.include_router(self._chunk_router())
-        if self._retrieval_service is not None:
+        if self._account_models is not None:
+            app.include_router(self._model_settings_router())
+        if self._retrieval_service is not None or self._account_retrieval is not None:
             app.include_router(self._retrieval_router())
         if self._rag_service is not None:
             app.include_router(self._rag_router())
@@ -400,6 +417,12 @@ class HTTPServer:
             if self._rag_service is not None:
                 result.rag_rerank_available = self._rag_service.rerank_available
                 result.rag_rerank_default = self._rag_service.rerank_default
+            if self._account_models is not None:
+                account = await self._account_models.load(user_id)
+                result.models_configured = account is not None
+                rerank_configured = account is not None and account.settings.rerank is not None
+                result.rag_rerank_available &= rerank_configured
+                result.rag_rerank_default &= rerank_configured
             return result
 
         @router.post("", response_model=KnowledgeBaseResponse, status_code=201)
@@ -541,14 +564,36 @@ class HTTPServer:
             return await chunk_service.list_chunks(document_id=doc_id, user_id=user_id)
 
         return router
+    def _model_settings_router(self) -> APIRouter:
+        router = APIRouter(prefix="/api/v1/model-settings", tags=["Model settings"])
+        accounts = self._account_models
+        build_vectors = self._build_account_vectors
+        assert accounts is not None and build_vectors is not None
+
+        @router.get("", response_model=ModelSettingsView)
+        async def configured_models(request: Request, response: Response) -> ModelSettingsView:
+            response.headers["Cache-Control"] = "no-store"
+            return await accounts.review(request.state.user_id)
+
+        @router.patch("", response_model=ModelSettingsView)
+        async def save_models(body: ModelSettingsWrite, request: Request, response: Response) -> ModelSettingsView:
+            response.headers["Cache-Control"] = "no-store"
+            return await accounts.save(request.state.user_id, body, build_vectors)
+
+        return router
+
+    async def _rag_for(self, user_id: int) -> tuple[RAGService, LLMProvider | None]:
+        if self._account_rag is not None:
+            return await self._account_rag(user_id)
+        assert self._rag_service is not None
+        return self._rag_service, None
+
     def _retrieval_router(self) -> APIRouter:
         """检索路由 — 调用当前配置的检索服务返回知识库资料。"""
         router = APIRouter(
             prefix="/api/v1/knowledge/bases/{kb_id}/retrieve",
             tags=["Retrieval"],
         )
-        retrieval_service = self._retrieval_service
-
         @router.post("", response_model=RetrievalResponse)
         async def retrieve(
             kb_id: int,
@@ -557,6 +602,10 @@ class HTTPServer:
         ) -> RetrievalResponse:
             """检索与 query 最相关的 chunks。"""
             await self._knowledge_base_service.get_knowledge_base(kb_id, user_id=request.state.user_id)
+            retrieval_service = self._retrieval_service
+            if self._account_retrieval is not None:
+                retrieval_service = await self._account_retrieval(request.state.user_id)
+            assert retrieval_service is not None
             return await retrieval_service.retrieve(
                 query=body.query,
                 knowledge_base_id=kb_id,
@@ -583,7 +632,6 @@ class HTTPServer:
             prefix="/api/v1/knowledge/bases/{kb_id}/rag",
             tags=["RAG"],
         )
-        rag_service = self._rag_service
 
         @router.post("/query", response_model=RAGQueryResponse, summary="RAG 检索增强问答")
         async def rag_query(
@@ -597,18 +645,22 @@ class HTTPServer:
             for kid in allowed:
                 if kid != kb_id:
                     await self._knowledge_base_service.get_knowledge_base(kid, user_id=request.state.user_id)
-            return await rag_service.query(
-                query=body.query,
-                knowledge_base_ids=allowed,
-                top_k=body.top_k,
-                temperature=body.temperature,
-                max_tokens=body.max_tokens,
-                user_id=request.state.user_id,
-                allow_web=body.allow_web,
-                rerank=rag_service.select_rerank(body.rerank),
-                initial_search=plan_initial_knowledge_search(body.query, body.top_k, allow_web=body.allow_web),
-                user_urls=tuple(body.user_urls),
-            )
+            rag_service, llm = await self._rag_for(request.state.user_id)
+            async with AsyncExitStack() as resources:
+                if llm is not None:
+                    resources.push_async_callback(llm.aclose)
+                return await rag_service.query(
+                    query=body.query,
+                    knowledge_base_ids=allowed,
+                    top_k=body.top_k,
+                    temperature=body.temperature,
+                    max_tokens=body.max_tokens,
+                    user_id=request.state.user_id,
+                    allow_web=body.allow_web,
+                    rerank=rag_service.select_rerank(body.rerank),
+                    initial_search=plan_initial_knowledge_search(body.query, body.top_k, allow_web=body.allow_web),
+                    user_urls=tuple(body.user_urls),
+                )
 
         @router.post(
             "/query/stream",
@@ -635,6 +687,7 @@ class HTTPServer:
             for kid in allowed:
                 if kid != kb_id:
                     await self._knowledge_base_service.get_knowledge_base(kid, user_id=request.state.user_id)
+            rag_service, llm = await self._rag_for(request.state.user_id)
             rerank = rag_service.select_rerank(body.rerank)
             initial_search = plan_initial_knowledge_search(body.query, body.top_k, allow_web=body.allow_web)
 
@@ -660,6 +713,9 @@ class HTTPServer:
                         "error": "问答传输或运行记录保存失败，请重新提问",
                     })
                     yield SSE_DONE
+                finally:
+                    if llm is not None:
+                        await llm.aclose()
 
             return StreamingResponse(
                 event_generator(),

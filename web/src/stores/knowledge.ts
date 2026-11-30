@@ -6,20 +6,25 @@ import type { KnowledgeBase, KnowledgeBasePayload } from '@/types'
 export const useKnowledgeStore = defineStore('knowledge', () => {
   const kbs = ref<KnowledgeBase[]>([])
   const loading = ref(false)
+  const modelsConfigured = ref<boolean | null>(null)
   const rerankAvailable = ref(false)
   const rerankDefault = ref(false)
 
   // 知识库目录、计数和重排能力来自 GET /api/v1/knowledge/bases。
   let loadPromise: Promise<void> | null = null
 
-  async function load(_params: { keyword?: string } = {}) {
-    if (loadPromise) return loadPromise
-    if (kbs.value.length > 0) return
+  async function load(params: { keyword?: string; refresh?: boolean } = {}) {
+    if (loadPromise) {
+      if (!params.refresh) return loadPromise
+      await loadPromise
+    }
+    if (!params.refresh && kbs.value.length > 0) return
     loading.value = true
     loadPromise = (async () => {
       try {
         const catalog = await knowledgeApi.list()
         kbs.value = catalog.kbs
+        modelsConfigured.value = catalog.modelsConfigured
         rerankAvailable.value = catalog.rerankAvailable
         rerankDefault.value = catalog.rerankDefault
       } finally {
@@ -52,5 +57,5 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
     return kbs.value.find((k) => k.kbId === id)?.name || `知识库 ${id}`
   }
 
-  return { kbs, loading, rerankAvailable, rerankDefault, load, create, update, remove, getKbName }
+  return { kbs, loading, modelsConfigured, rerankAvailable, rerankDefault, load, create, update, remove, getKbName }
 })

@@ -14,6 +14,7 @@ def create_reranker(
     api_key: str = "",
     model: str = "",
     timeout: int = 30,
+    public_only: bool = False,
 ) -> Reranker:
     """根据 provider 创建千问、智谱或本地关键词覆盖率重排器，传入对应连接和模型参数。"""
     if provider == "memory":
@@ -30,6 +31,7 @@ def create_reranker(
             api_key=api_key,
             model=model,
             timeout=timeout,
+            public_only=public_only,
         )
 
     if provider == "zhipu":
@@ -53,6 +55,7 @@ def create_reranker(
             api_key=api_key,
             model=model,
             timeout=timeout,
+            public_only=public_only,
         )
 
     raise ValueError(f"Unsupported reranker provider: '{provider}'")

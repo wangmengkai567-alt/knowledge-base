@@ -21,13 +21,17 @@ Copy-Item ai-service/.env.example .env
 Copy-Item ai-service/.env.example ai-service/.env
 ```
 
-配置清单见 [环境变量模板](ai-service/.env.example) 和 [已确认选型、预算](docs/preparation/preparation-report.md)。当前模型为 `qwen3.8-flash`，嵌入为 `qwen3.7-text-embedding-flash`、1024 维，重排为 `qwen3.7-text-rerank`，网页搜索使用 Tavily，正文使用受控静态 HTML 读取。填写模型密钥、`TAVILY_API_KEY` 和 `POSTGRES_PASSWORD`。修改环境变量后需重新创建后端容器使其生效。
+首次登录后，从右上角账号菜单进入「模型设置」，填写聊天、Embedding 和可选的 Rerank 配置。每个账号仅使用自己的配置。API Key 加密保存在数据库中，解密密钥保存在上传卷的 `.model-settings.key`，备份数据库时同时保留上传卷。
+
+更换 Embedding 服务商、地址、模型或维度时，系统用原有分块重建向量，完成后启用新配置。聊天模型使用支持工具调用、流式结构化输出和实际用量返回的 OpenAI 兼容接口。Embedding 兼容 OpenAI 格式，Rerank 支持千问和智谱，页面配置的接口使用公网 HTTPS。
+
+环境变量保留给 PostgreSQL、Redis、Tavily 等部署参数，见 [环境变量模板](ai-service/.env.example)。
 
 `AI_SERVER__WORKERS` 必须为 **1**；关键词索引是进程内状态。保留既有向量与上传文件，不为启用工具问答重新上传全部资料。
 
 ## Docker 运行与显式迁移
 
-使用 Docker Compose V2，在项目根目录执行命令。先按上文填写根目录 `.env`，包括 `POSTGRES_PASSWORD` 和所需模型密钥。Compose 的模型默认值与 `ai-service/.env.example` 一致，可通过根目录 `.env` 配置。Compose 提供前端、FastAPI、PostgreSQL 和 Redis。前端镜像构建时执行 `npm ci` 与 `npm run build`，运行时由 Nginx 提供页面并把同源 `/api` 转发给后端。流式问答事件收到后立即转发。
+使用 Docker Compose V2，在项目根目录执行命令。先按上文填写根目录 `.env`，包括 `POSTGRES_PASSWORD`。Compose 提供前端、FastAPI、PostgreSQL 和 Redis。前端镜像构建时执行 `npm ci` 与 `npm run build`，运行时由 Nginx 提供页面并把同源 `/api` 转发给后端。流式问答事件收到后立即转发。
 
 ### 首次启动
 
@@ -46,6 +50,10 @@ docker compose -f deployments/docker/docker-compose.yaml --env-file .env up -d -
 ```
 
 打开 [知识库前端](http://127.0.0.1:8085)。可在根目录 `.env` 用 `WEB_PORT` 切换宿主机端口，用 `WEB_BIND_HOST` 设置监听地址。默认是 `127.0.0.1:8085`。
+
+### 迁移已有账号的模型配置
+
+在第一次启动新版本前，将部署时正在使用的模型配置保留在根目录 `.env`，并把 `AI_MODEL_SETTINGS_IMPORT_EMAIL` 设为需要接收配置的**已有账号**的登录邮箱。后端启动时只为该账号导入旧配置，保留它的现有向量，并在该账号已经有页面配置时跳过导入。登录确认页面中的配置后，可移除导入变量和旧模型凭据。首次部署的站点直接在页面配置模型。
 
 ### 日常启动与升级
 
@@ -139,6 +147,6 @@ npm run dev
 
 `token_budget` 配置集中管理额度：工具完整 content 3000 token、完整消息 12000 字节；摘要 512 token、网页窗口 2000 token、定位预览 64 token。`web_read.max_tokens` 控制网页窗口，`start/end` 和 `total_chars` 始终为原文字符坐标，下一页使用实际返回的 `end`。原网页接收与缓存字节上限保持。
 
-旧 `AI_WEB_READER__PAGE_CHARS`、`AI_TAVILY__SUMMARY_CHARS`、`TAVILY_SUMMARY_CHARS` 必须迁移到 `AI_TOKEN_BUDGET__PAGE_TOKENS/SUMMARY_TOKENS`，不得机械换算旧字符数。模型或固定资源版本不匹配、资源缺失时启动失败，不在线下载或切换计数器。资源与许可位于 `ai-service/resources/qwen38-flash/`；重新构建镜像会一并打包。
+旧 `AI_WEB_READER__PAGE_CHARS`、`AI_TAVILY__SUMMARY_CHARS`、`TAVILY_SUMMARY_CHARS` 必须迁移到 `AI_TOKEN_BUDGET__PAGE_TOKENS/SUMMARY_TOKENS`，不得机械换算旧字符数。聊天模型为 `qwen3.8-flash` 时校验固定资源。其他 OpenAI 兼容模型采用完整请求的 UTF-8 字节数做保守估算；问答的实际结算仍使用服务商返回的用量。资源与许可位于 `ai-service/resources/qwen38-flash/`；重新构建镜像会一并打包。
 
 运行与快照保存计数资源、投影版本、余量以及逐次请求估算明细。旧快照保留原计量标识；评测按计量方法与资源版本分组，不混加新旧输入估算。

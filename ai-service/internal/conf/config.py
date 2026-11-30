@@ -12,7 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, ValidationInfo, field_validator, model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -153,19 +153,6 @@ class LLMConfig(BaseSettings):
         default="5m",
         description="local(Ollama) 模式下模型保活时长，如 5m / 1h / -1",
     )
-
-    @field_validator("api_key")
-    @classmethod
-    def api_key_required_for_cloud_provider(cls, v: str, info: ValidationInfo) -> str:
-        """云服务提供商必须提供 API Key，本地模式可空"""
-        provider = info.data.get("provider", "deepseek")
-        if provider in ("openai", "deepseek", "aliyun", "tencent", "zhipu") and not v:
-            raise ValueError(
-                f"api_key is required when provider={provider}. "
-                "Set it via AI_LLM__API_KEY environment variable."
-            )
-        return v
-
 
 class RedisConfig(BaseSettings):
     """Redis 连接地址与会话键前缀；供会话管理和 Redis 限流器使用。"""
@@ -344,41 +331,6 @@ class RerankerConfig(BaseSettings):
         le=120,
         description="重排序 API 调用超时秒数",
     )
-
-
-# TokenHub 向量模型输出维度
-# 文档：https://cloud.tencent.com/document/product/1823/133515
-_TENCENT_EMBEDDING_DIMENSIONS: dict[str, int] = {
-    "kinfra-text-embedding-0.6b": 1024,
-    "kinfra-text-embedding-4b": 2560,
-    "kinfra-vl-embedding-2b": 2048,
-    "kinfra-vl-embedding-8b": 4096,
-}
-
-# 智谱接口的默认基础地址。
-_ZHIPU_API_BASE = "https://open.bigmodel.cn/api/paas/v4"
-# embedding-2 固定 1024；embedding-3 可选 256/512/1024/2048（默认 2048）
-_ZHIPU_EMBEDDING_3_DIMS = frozenset({256, 512, 1024, 2048})
-# 需要替换的旧接口主机。
-_STALE_API_HOSTS = ("deepseek.com", "openai.com", "tokenhub.tencentmaas.com")
-# 需要替换的旧对话模型名。
-_STALE_CHAT_MODELS = frozenset({"", "deepseek-chat", "hy3", "qwen2.5:7b"})
-# 需要替换的旧嵌入模型名。
-_STALE_EMBED_MODELS = frozenset({
-    "",
-    "text-embedding-3-small",
-    "deepseek-embedding",
-    "kinfra-text-embedding-0.6b",
-    "nomic-embed-text",
-})
-
-
-def _needs_zhipu_base(url: str) -> bool:
-    """判断地址是否为空或仍含已列出的旧供应商主机，以决定是否换成智谱基础地址。"""
-    if not url.strip():
-        return True
-    lowered = url.lower()
-    return any(host in lowered for host in _STALE_API_HOSTS)
 
 
 class EmbeddingConfig(BaseSettings):
@@ -574,6 +526,7 @@ class AppConfig(BaseSettings):
     redis: RedisConfig = Field(default_factory=RedisConfig)
     session: SessionConfig = Field(default_factory=SessionConfig)
     security: SecurityConfig = Field(default_factory=SecurityConfig)
+    model_settings_import_email: str = ""
     llm: LLMConfig = Field(default_factory=LLMConfig)
     rag: RAGConfig = Field(default_factory=RAGConfig)
     storage: StorageConfig = Field(default_factory=StorageConfig)
@@ -608,89 +561,6 @@ class AppConfig(BaseSettings):
         if present:
             raise ValueError("已废弃字符预算配置：" + ", ".join(sorted(present)) + "; 请迁移到 AI_TOKEN_BUDGET__SUMMARY_TOKENS/PAGE_TOKENS，不能按字符值直接换算")
         return values
-
-    @model_validator(mode="after")
-    def validate_token_model(self) -> AppConfig:
-        """确认对话模型与当前固定计数资源对应；模型不匹配时拒绝加载配置。"""
-        if self.llm.chat_model != "qwen3.8-flash":
-            raise ValueError("当前 token 预算仅确认 qwen3.8-flash 与配置的固定资源对应")
-        return self
-
-    @model_validator(mode="after")
-    def _align_embedding_with_llm(self) -> AppConfig:
-        """云厂商共用密钥；智谱补齐 base_url / 默认模型；校验向量维度。"""
-        cloud = ("openai", "deepseek", "aliyun", "tencent", "zhipu")
-
-        if self.llm.provider == "zhipu":
-            if _needs_zhipu_base(self.llm.base_url):
-                self.llm.base_url = _ZHIPU_API_BASE
-            if self.llm.chat_model in _STALE_CHAT_MODELS:
-                self.llm.chat_model = "glm-4-flash"
-
-        if self.embedding.provider in cloud:
-            if not self.embedding.api_key and self.llm.api_key:
-                self.embedding.api_key = self.llm.api_key
-            if self.embedding.provider == "tencent":
-                if (
-                    not self.embedding.base_url
-                    or "deepseek.com" in self.embedding.base_url
-                    or "openai.com" in self.embedding.base_url
-                ):
-                    if self.llm.provider == "tencent" and self.llm.base_url:
-                        self.embedding.base_url = self.llm.base_url
-                    else:
-                        self.embedding.base_url = "https://tokenhub.tencentmaas.com/v1"
-                if self.embedding.model in ("", "text-embedding-3-small", "deepseek-embedding"):
-                    self.embedding.model = "kinfra-text-embedding-0.6b"
-            if self.embedding.provider == "zhipu":
-                if _needs_zhipu_base(self.embedding.base_url):
-                    self.embedding.base_url = (
-                        self.llm.base_url
-                        if self.llm.provider == "zhipu" and self.llm.base_url
-                        else _ZHIPU_API_BASE
-                    )
-                if self.embedding.model in _STALE_EMBED_MODELS:
-                    self.embedding.model = "embedding-3"
-                if self.embedding.batch_size > 64:
-                    self.embedding.batch_size = 64
-            if not self.embedding.api_key:
-                raise ValueError(
-                    f"api_key is required when embedding.provider={self.embedding.provider}. "
-                    "Set AI_EMBEDDING__API_KEY or AI_LLM__API_KEY."
-                )
-
-        if self.reranker.provider == "zhipu":
-            if not self.reranker.api_key and self.llm.provider == "zhipu" and self.llm.api_key:
-                self.reranker.api_key = self.llm.api_key
-            if _needs_zhipu_base(self.reranker.base_url):
-                self.reranker.base_url = (
-                    self.llm.base_url
-                    if self.llm.provider == "zhipu" and self.llm.base_url
-                    else _ZHIPU_API_BASE
-                )
-
-        expected = _TENCENT_EMBEDDING_DIMENSIONS.get(self.embedding.model)
-        if self.embedding.provider == "tencent" and expected is not None:
-            if self.embedding.dimension != expected:
-                raise ValueError(
-                    f"AI_EMBEDDING__DIMENSION={self.embedding.dimension} does not match "
-                    f"model '{self.embedding.model}' ({expected}d). "
-                    f"Set AI_EMBEDDING__DIMENSION={expected}."
-                )
-        if self.embedding.provider == "zhipu":
-            if self.embedding.model == "embedding-2" and self.embedding.dimension != 1024:
-                raise ValueError(
-                    "智谱 embedding-2 固定 1024 维，请设置 AI_EMBEDDING__DIMENSION=1024。"
-                )
-            if (
-                self.embedding.model == "embedding-3"
-                and self.embedding.dimension not in _ZHIPU_EMBEDDING_3_DIMS
-            ):
-                raise ValueError(
-                    "智谱 embedding-3 维度只能是 256 / 512 / 1024 / 2048，"
-                    f"当前 AI_EMBEDDING__DIMENSION={self.embedding.dimension}。"
-                )
-        return self
 
     @classmethod
     def settings_customise_sources(

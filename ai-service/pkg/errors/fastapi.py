@@ -42,9 +42,13 @@ def register_exception_handlers(app: FastAPI) -> None:
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
         # 将请求格式校验失败统一返回为参数错误。
+        errors = [
+            {"loc": error["loc"], "type": error["type"], "msg": error["msg"]}
+            for error in exc.errors()
+        ]
         logger.warning(
             "validation_error",
-            errors=exc.errors(),
+            errors=errors,
             path=str(request.url.path),
             method=request.method,
         )
@@ -53,7 +57,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             content={
                 "code": ErrorCode.INVALID_REQUEST,
                 "reason": "INVALID_REQUEST",
-                "message": str(exc.errors()),
+                "message": str(errors),
             },
         )
 

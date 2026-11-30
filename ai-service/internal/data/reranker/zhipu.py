@@ -14,6 +14,7 @@ import httpx
 import structlog
 
 from internal.biz.repo import Reranker
+from internal.data.model_http import model_http_options
 from pkg.errors.base import RAGError
 
 # _squash_raw_score 使用 sigmoid(steepness × (raw - midpoint)) 映射原始分数。
@@ -54,12 +55,14 @@ class ZhipuReranker(Reranker):
         api_key: str,
         model: str,
         timeout: int = 30,
+        public_only: bool = False,
     ) -> None:
         """配置智谱重排接口的基础地址、密钥和模型；timeout 为单次请求超时秒数。"""
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
         self._model = model
         self._timeout = timeout
+        self._http_options = model_http_options(public_only)
 
     @property
     def model_name(self) -> str:
@@ -119,7 +122,7 @@ class ZhipuReranker(Reranker):
         )
 
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
+            async with httpx.AsyncClient(timeout=self._timeout, **self._http_options) as client:
                 response = await client.post(url, json=payload, headers=headers)
         except httpx.TimeoutException as e:
             # 保留 RERANK_TIMEOUT 分类，供检索工具和问答层识别超时终止。

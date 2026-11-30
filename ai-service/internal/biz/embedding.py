@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
+
 from typing import TYPE_CHECKING
 
 from internal.biz.constants import EmbeddingStatus
@@ -23,11 +25,12 @@ class EmbeddingBiz:
     def __init__(
         self,
         chunk_repo: ChunkRepo,
-        embedding_provider: EmbeddingProvider,
+        embedding_provider: EmbeddingProvider | None,
         vector_store: VectorStore,
         document_repo: DocumentRepo,
         batch_size: int = 32,
         keyword_store: KeywordStore | None = None,
+        account_embedding: Callable[[int], Awaitable[tuple[EmbeddingProvider, VectorStore] | None]] | None = None,
     ) -> None:
         """注入索引依赖；batch_size 为每批嵌入的分块数，keyword_store 为关键词索引。"""
         self._chunk_repo = chunk_repo
@@ -36,6 +39,7 @@ class EmbeddingBiz:
         self._document_repo = document_repo
         self._batch_size = batch_size
         self._keyword_store = keyword_store
+        self._account_embedding = account_embedding
 
     @property
     def keyword_required(self) -> bool:
@@ -73,7 +77,13 @@ class EmbeddingBiz:
         if doc is None or not chunks:
             return False
         ids = [c.id for c in chunks]
-        existing = await self._vector_store.existing_ids(ids, document_id, doc.knowledge_base_id)
+        index = self._vector_store
+        if self._account_embedding is not None:
+            configured = await self._account_embedding(doc.user_id)
+            if configured is None:
+                return False
+            _, index = configured
+        existing = await index.existing_ids(ids, document_id, doc.knowledge_base_id)
         for status, selected in (
             (EmbeddingStatus.COMPLETED, [c.id for c in chunks if c.id in existing]),
             (EmbeddingStatus.FAILED, [c.id for c in chunks if c.id not in existing]),
@@ -90,6 +100,16 @@ class EmbeddingBiz:
         本函数只维护向量索引，关键词索引由独立步骤建立。
         """
         # 调用方先核对真实向量并同步状态，这里只计算仍未完成的分块。
+        provider = self._embedding_provider
+        index = self._vector_store
+        if self._account_embedding is not None:
+            doc = await self._document_repo.get_by_id(document_id)
+            configured = await self._account_embedding(doc.user_id) if doc is not None else None
+            if configured is None:
+                raise ValueError("请先在「模型设置」中配置 Embedding 模型")
+            provider, index = configured
+        if provider is None:
+            raise ValueError("Embedding 模型未配置")
         pending = [c for c in chunks if c.embedding_status != EmbeddingStatus.COMPLETED]
         processed = 0
         errors = []
@@ -98,11 +118,11 @@ class EmbeddingBiz:
             ids = [c.id for c in batch]
             try:
                 ids, texts, metadata = await self._index_inputs(document_id, batch)
-                result = await self._embedding_provider.embed(texts)
+                result = await provider.embed(texts)
                 if len(result.vectors) != len(ids):
                     raise ValueError("嵌入结果数量与分块不符")
                 # 先写向量再标记成功；各批独立记录，后续批失败不抹掉已完成进度。
-                await self._vector_store.upsert(ids, result.vectors, metadata)
+                await index.upsert(ids, result.vectors, metadata)
                 await self._chunk_repo.update_embedding_status(ids, EmbeddingStatus.COMPLETED)
                 processed += len(batch)
             except Exception as exc:
@@ -111,6 +131,19 @@ class EmbeddingBiz:
         if errors:
             raise RuntimeError("；".join(errors)[:1000])
         return processed
+
+    async def rebuild_vectors(
+        self, document_id: int, provider: EmbeddingProvider, index: VectorStore,
+    ) -> None:
+        """从同一份分块生成新模型向量，保持当前入库状态直到配置切换。"""
+        chunks = await self._chunk_repo.list_by_document(document_id)
+        ids, texts, metadata = await self._index_inputs(document_id, chunks)
+        for start in range(0, len(ids), self._batch_size):
+            end = start + self._batch_size
+            batch = await provider.embed(texts[start:end])
+            if len(batch.vectors) != len(ids[start:end]):
+                raise ValueError("嵌入结果数量与分块不符")
+            await index.upsert(ids[start:end], batch.vectors, metadata[start:end])
 
     async def index_keywords(self, document_id: int, chunks: list[Chunk]) -> None:
         """为文档全部当前分块建立关键词索引，并核对实际索引的 ID 与归属。
@@ -132,7 +165,13 @@ class EmbeddingBiz:
         本函数不删除数据库中的分块正文；由调用方在索引清理成功后继续删除或替换分块。
         """
         ids = [c.id for c in chunks if c.id is not None]
-        await self._vector_store.delete(ids)
+        index = self._vector_store
+        if self._account_embedding is not None:
+            doc = await self._document_repo.get_by_id(document_id)
+            configured = await self._account_embedding(doc.user_id) if doc is not None else None
+            if configured is not None:
+                _, index = configured
+        await index.delete(ids)
         if self._keyword_store is not None:
             await self._keyword_store.delete(ids)
         return len(ids)

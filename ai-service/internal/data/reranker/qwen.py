@@ -15,6 +15,7 @@ import httpx
 import structlog
 
 from internal.biz.repo import Reranker
+from internal.data.model_http import model_http_options
 from pkg.errors.base import RAGError
 
 logger = structlog.get_logger()
@@ -59,6 +60,7 @@ class QwenReranker(Reranker):
         model: str,
         timeout: int = 30,
         instruct: str = _DEFAULT_INSTRUCT,
+        public_only: bool = False,
     ) -> None:
         """配置千问重排地址、密钥和模型；timeout 为超时秒数，instruct 为重排任务说明。"""
         self._url = rerank_endpoint(base_url)
@@ -66,6 +68,7 @@ class QwenReranker(Reranker):
         self._model = model
         self._timeout = timeout
         self._instruct = instruct
+        self._http_options = model_http_options(public_only)
 
     @property
     def model_name(self) -> str:
@@ -115,7 +118,7 @@ class QwenReranker(Reranker):
         }
 
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
+            async with httpx.AsyncClient(timeout=self._timeout, **self._http_options) as client:
                 response = await client.post(self._url, json=payload, headers=headers)
         except httpx.TimeoutException as e:
             # 保留 RERANK_TIMEOUT 分类，供检索工具和问答层识别超时终止。

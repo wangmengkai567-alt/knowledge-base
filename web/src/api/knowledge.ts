@@ -54,6 +54,7 @@ export const knowledgeApi = {
   list: async () => {
     const res = await get<{
       knowledge_bases: BackendKb[]
+      models_configured: boolean
       rag_rerank_available: boolean
       rag_rerank_default: boolean
     }>(
@@ -67,6 +68,7 @@ export const knowledgeApi = {
     }
     return {
       kbs: res.knowledge_bases.map(mapKb),
+      modelsConfigured: res.models_configured !== false,
       rerankAvailable: res.rag_rerank_available,
       rerankDefault: res.rag_rerank_default,
     }

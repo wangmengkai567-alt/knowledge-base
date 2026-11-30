@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 import mimetypes
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
@@ -56,6 +58,7 @@ class DocumentBiz:
         ingestion: IngestionBiz,
         on_document_delete: Callable[[int], Awaitable[None]],
         max_file_size: int = MAX_FILE_SIZE,
+        account_mutation=None,
     ) -> None:
         """注入文档存储和入库流程；on_document_delete 清理关联数据，max_file_size 单位为字节。"""
         self._document_repo = document_repo
@@ -63,6 +66,7 @@ class DocumentBiz:
         self._ingestion = ingestion
         self._max_file_size = max_file_size
         self._on_document_delete = on_document_delete
+        self._account_mutation = account_mutation or (lambda _user_id: nullcontext())
 
     async def upload(
         self,
@@ -160,12 +164,14 @@ class DocumentBiz:
     ) -> Document:
         """解析并完成下游入库阶段；重解析显式撤销旧就绪状态。"""
         await self.get_document(document_id, user_id=user_id)
-        return await self._ingestion.process(document_id, force=force)
+        async with self._account_mutation(user_id):
+            return await self._ingestion.process(document_id, force=force)
 
     # 确认文档存在后，将指定阶段的重试交给入库流程。
     async def retry(self, document_id: int, user_id: int, stage: str | None = None) -> Document:
         await self.get_document(document_id, user_id=user_id)
-        return await self._ingestion.process(document_id, stage=stage)
+        async with self._account_mutation(user_id):
+            return await self._ingestion.process(document_id, stage=stage)
 
     async def list_documents(self, knowledge_base_id: int, user_id: int) -> list[Document]:
         """列出知识库下所有文档。
@@ -191,7 +197,7 @@ class DocumentBiz:
 
     # 与解析和重试共用文档锁，防止删除时仍有任务写入分块或索引。
     async def delete_document(self, document_id: int, user_id: int) -> None:
-        async with self._ingestion.lock(document_id):
+        async with self._account_mutation(user_id), self._ingestion.lock(document_id):
             await self._delete_document(document_id, user_id)
 
     async def _delete_document(self, document_id: int, user_id: int) -> None:

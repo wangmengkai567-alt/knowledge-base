@@ -83,7 +83,7 @@ export type RunStatus = 'running' | 'completed' | 'insufficient' | 'budget_exhau
   'usage_unknown' | 'tool_failed' | 'model_failed' | 'internal_error' | 'invalid_answer' | 'timeout' | 'cancelled'
 
 export interface TokenCountingMetadata {
-  measurement: 'model_tokenizer_estimate'
+  measurement: 'model_tokenizer_estimate' | 'utf8_request_estimate'
   model: string
   tokenizer_ref: string
   request_projection_version: 1

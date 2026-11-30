@@ -40,8 +40,9 @@ function assertRunVersion(data: { version?: unknown; tool_contract_version?: unk
 }
 
 function assertCounting(data: { counting?: TokenCountingMetadata }) {
-  if (data.counting?.measurement !== 'model_tokenizer_estimate' ||
-      data.counting.request_projection_version !== 1 || !data.counting.tokenizer_ref) {
+  const counting = data.counting
+  if (!counting || !['model_tokenizer_estimate', 'utf8_request_estimate'].includes(counting.measurement) ||
+      counting.request_projection_version !== 1 || !counting.tokenizer_ref) {
     throw new Error('问答计量信息不完整，请刷新页面')
   }
 }

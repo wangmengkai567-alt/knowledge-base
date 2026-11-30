@@ -145,7 +145,7 @@ class EvidenceFragmentDTO(BaseModel):
 
 # 向客户端说明输入估算的方法、模型与分词器版本，以及估算中使用的安全余量。
 class TokenCountingDTO(BaseModel):
-    measurement: Literal["model_tokenizer_estimate"]
+    measurement: Literal["model_tokenizer_estimate", "utf8_request_estimate"]
     model: str
     tokenizer_ref: str
     request_projection_version: Literal[1]
@@ -173,7 +173,7 @@ class RAGQueryResponse(BaseModel):
     source_count: int
     retrieval_results: list[RetrievalResultDTO]
     counting: TokenCountingDTO
-    input_measurement: Literal["model_tokenizer_estimate"]
+    input_measurement: Literal["model_tokenizer_estimate", "utf8_request_estimate"]
     estimated_input_tokens: int
     prompt_tokens: int
     completion_tokens: int

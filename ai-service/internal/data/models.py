@@ -9,7 +9,9 @@ from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     DateTime,
+    ForeignKey,
     Integer,
+    LargeBinary,
     SmallInteger,
     String,
     Text,
@@ -50,6 +52,16 @@ class UserPO(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+class UserModelSettingsPO(Base):
+    """一个账号一份生效配置。模型凭据加密后与其他设置一并保存。"""
+
+    __tablename__ = "user_model_settings"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    settings: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    vector_generation: Mapped[str] = mapped_column(String(36), nullable=False)
 
 
 class KnowledgeBasePO(Base):

@@ -24,6 +24,7 @@ const availableIds = computed(() => new Set(knowledge.kbs.map(kb => kb.kbId)))
 const scope = computed(() => kbIds.value.length ? kbIds.value : [...availableIds.value])
 const scopeError = computed(() => {
   if (knowledge.loading) return '正在加载知识库…'
+  if (knowledge.modelsConfigured === false) return '请先配置聊天和 Embedding 模型'
   if (!availableIds.value.size) return '请先创建知识库'
   if (scope.value.some(id => !availableIds.value.has(id))) return '所选知识库已不可用，请重新选择'
   if (scope.value.length > maxKnowledgeBases) return '每次最多选择 50 个知识库'
@@ -94,7 +95,10 @@ function submit() {
         <span v-if="!knowledge.rerankAvailable" class="opacity-70">{{ knowledge.loading ? '检测中' : '不可用' }}</span>
       </label>
       <span v-if="allowWeb">仅外发必要公开关键词</span>
-      <span v-if="scopeError" role="status">{{ scopeError }}</span>
+      <RouterLink v-if="!knowledge.loading && knowledge.modelsConfigured === false" :to="{ name: 'model-settings' }" class="font-medium underline underline-offset-2">
+        {{ scopeError }}
+      </RouterLink>
+      <span v-else-if="scopeError" role="status">{{ scopeError }}</span>
     </div>
   </form>
 </template>

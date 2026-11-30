@@ -7,6 +7,7 @@ import structlog
 
 from internal.biz.entity import EmbeddingResult, EmbeddingUsage
 from internal.biz.repo import EmbeddingProvider
+from internal.data.model_http import model_http_options
 from pkg.errors.base import APIError
 from pkg.errors.codes import ErrorCode
 
@@ -27,6 +28,7 @@ class OpenAIEmbedding(EmbeddingProvider):
         dimension: int = 1024,
         timeout: int = 30,
         request_dimensions: bool = False,
+        public_only: bool = False,
     ) -> None:
         """配置嵌入接口；dimension 为向量维度，timeout 单位为秒，request_dimensions 控制是否发送维度参数。"""
         self._base_url = base_url.rstrip("/")
@@ -35,6 +37,7 @@ class OpenAIEmbedding(EmbeddingProvider):
         self._dimension = dimension
         self._timeout = timeout
         self._request_dimensions = request_dimensions
+        self._http_options = model_http_options(public_only)
 
     @property
     def dimension(self) -> int:
@@ -77,7 +80,7 @@ class OpenAIEmbedding(EmbeddingProvider):
             payload["dimensions"] = self._dimension
 
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
+            async with httpx.AsyncClient(timeout=self._timeout, **self._http_options) as client:
                 resp = await client.post(url, json=payload, headers=headers)
                 resp.raise_for_status()
                 data = resp.json()
@@ -111,7 +114,7 @@ class OpenAIEmbedding(EmbeddingProvider):
                     message=(
                         f"Embedding model '{self._model}' returned dim={actual_dim}, "
                         f"config expects {self._dimension}. "
-                        f"Set AI_EMBEDDING__DIMENSION={actual_dim} and rebuild vectors."
+                        f"请在模型设置中填写返回的维度 {actual_dim}。"
                     ),
                 )
             for i, vec in enumerate(vectors):

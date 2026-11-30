@@ -1,8 +1,4 @@
-"""cmd/migrate.py — 幂等建表（ORM 表 + 丢掉废弃列 + pgvector）
-
-不走 get_settings()：AppConfig 会校验 LLM API Key，
-migrate 只需要数据库 URL。
-"""
+"""按数据库 URL 幂等迁移 ORM 表、入库状态与向量表。"""
 
 from __future__ import annotations
 
@@ -23,12 +19,6 @@ async def migrate() -> None:
     if not url:
         raise SystemExit("AI_DATABASE__URL must be set")
 
-    raw_dim = os.environ.get("AI_EMBEDDING__DIMENSION", "1024")
-    try:
-        dimension = int(raw_dim)
-    except ValueError as exc:
-        raise SystemExit(f"AI_EMBEDDING__DIMENSION must be an integer, got {raw_dim!r}") from exc
-
     engine = create_async_engine(url)
     try:
         async with engine.begin() as conn:
@@ -36,7 +26,7 @@ async def migrate() -> None:
         await migrate_ingestion_stages(engine)
         await _drop_unused_shell_columns(engine)
         if engine.dialect.name == "postgresql":
-            await ensure_pgvector_schema(engine, dimension=dimension)
+            await ensure_pgvector_schema(engine)
         print("Migration completed successfully")
     finally:
         await engine.dispose()

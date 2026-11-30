@@ -86,11 +86,15 @@ class InputBudget:
     safety_ratio: float = 0.1
     # 比例余量之外另加的固定预留 token 数。
     fixed_reserve_tokens: int = 256
-    measurement: str = field(default="model_tokenizer_estimate", init=False)
+    measurement: str = "model_tokenizer_estimate"
 
     def __post_init__(self) -> None:
         """检查模型、资源标识和请求安全余量配置；比例须为有限数且在 0～1 内。"""
-        if self.model != "qwen3.8-flash" or not self.tokenizer_ref:
+        if self.measurement not in {"model_tokenizer_estimate", "utf8_request_estimate"}:
+            raise ValueError("不支持的请求估算方式")
+        if not self.tokenizer_ref or (
+            self.measurement == "model_tokenizer_estimate" and self.model != "qwen3.8-flash"
+        ):
             raise ValueError("模型与已确认计数资源不匹配")
         if not math.isfinite(self.safety_ratio) or not 0 <= self.safety_ratio <= 1:
             raise ValueError("请求估算余量比例无效")
