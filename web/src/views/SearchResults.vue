@@ -145,7 +145,7 @@ const emptyMessage = computed(() => {
       <dl class="flex flex-wrap gap-x-5 gap-y-1 rounded-xl border border-[var(--line)] bg-[rgba(14,28,68,0.5)] px-4 py-3 text-sm backdrop-blur-xl">
         <div class="min-w-0">
           <dt class="inline font-medium text-ink-700">本次检索范围</dt>
-          <dd class="ml-2 inline break-words text-ink-600">{{ (viewingSaved ? submitted.kbIds.map(knowledge.getKbName) : submitted.kbNames).join('、') }}</dd>
+          <dd class="ml-2 inline break-words text-ink-600">{{ submitted.kbIds.map(knowledge.getKbName).join('、') }}</dd>
         </div>
         <div>
           <dt class="inline font-medium text-ink-700">联网权限</dt>

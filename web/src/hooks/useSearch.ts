@@ -1,7 +1,6 @@
 import { ref, shallowRef, reactive, watch, onUnmounted, nextTick } from 'vue'
 import { isAxiosError } from 'axios'
 import { searchApi } from '@/api/search'
-import { useKnowledgeStore } from '@/stores/knowledge'
 import { useSearchHistoryStore } from '@/stores/history'
 import { useUserStore } from '@/stores/user'
 import { usePagination } from './usePagination'
@@ -9,14 +8,13 @@ import type { QuestionRequest, SearchHit, SearchFilters, SortOption, RagSource, 
 
 /** 后端一次问答产生回答、检索列表与实际送模资料。本地筛选只影响列表。 */
 export function useSearch() {
-  const knowledge = useKnowledgeStore()
   const history = useSearchHistoryStore()
   const user = useUserStore()
   const loading = ref(false)
   const restoring = ref(false)
   const restoreError = ref('')
   const viewingSaved = ref(false)
-  const submitted = shallowRef<(QuestionRequest & { kbNames: string[] }) | null>(null)
+  const submitted = shallowRef<QuestionRequest | null>(null)
   const rawHits = ref<SearchHit[]>([])
   const allHits = ref<SearchHit[]>([])
   const answer = ref('')
@@ -108,7 +106,7 @@ export function useSearch() {
       const saved = await searchApi.savedRun(id, controller.signal)
       if (!isActive()) return
       const question = saved.question
-      submitted.value = { ...question, kbNames: question.kbIds.map(knowledge.getKbName) }
+      submitted.value = question
       events.value = saved.events
       generatedAt.value = saved.savedAt
       viewingSaved.value = true
@@ -147,7 +145,7 @@ export function useSearch() {
     const signal = controller.signal
     const isActive = () => !signal.aborted && abort === controller && user.isCurrentSession(sessionToken)
     activeKey = key
-    submitted.value = { ...request, kbNames: kbIds.map(knowledge.getKbName) }
+    submitted.value = request
     loading.value = true
     status.value = 'running'
     let terminal: RunEvent | undefined

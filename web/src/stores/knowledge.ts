@@ -49,7 +49,7 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
   }
 
   function getKbName(id: number): string {
-    return kbs.value.find((k) => k.kbId === id)?.name || `知识库#${id}`
+    return kbs.value.find((k) => k.kbId === id)?.name || `知识库 ${id}`
   }
 
   return { kbs, loading, rerankAvailable, rerankDefault, load, create, update, remove, getKbName }

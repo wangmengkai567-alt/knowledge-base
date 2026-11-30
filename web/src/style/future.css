@@ -1061,7 +1061,8 @@ p, span, small, li, dt, dd, time {
   color: var(--text-3);
   animation: rise-in 380ms var(--ease-silk) both;
 }
-.agent-step > span:not(.agent-step__time) {
+.agent-step > span:not(.agent-step__time),
+.agent-step__button {
   display: -webkit-box;
   overflow: hidden;
   -webkit-line-clamp: 2;

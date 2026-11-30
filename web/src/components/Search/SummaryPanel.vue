@@ -5,6 +5,7 @@ import { useKnowledgeStore } from '@/stores/knowledge'
 import { usePointerGlow } from '@/hooks/usePointerGlow'
 import { renderAnswer, renderMarkdown } from '@/utils/markdown'
 import { formatDate } from '@/utils/format'
+import { buildAgentTrace, traceQuery, traceSeconds } from '@/utils/agentTrace'
 import { ElMessage } from 'element-plus'
 import type { RagSource, RunEvent, RunStatus, RunUsage, WebDirectoryEntry } from '@/types'
 
@@ -31,7 +32,13 @@ const selected = ref<RagSource | null>(null)
 const previewSegments = computed(() => selected.value?.sourceType === 'knowledge_base'
   ? selected.value.segments.map(segment => ({ ...segment, html: renderMarkdown(segment.content) }))
   : [])
-watch(() => props.runId, () => { selected.value = null })
+const fullTrace = ref(false)
+const inspectedStepKey = ref<number | null>(null)
+watch(() => props.runId, () => {
+  selected.value = null
+  fullTrace.value = false
+  inspectedStepKey.value = null
+})
 watch(() => props.answer, (answer) => { if (!answer) selected.value = null })
 const answerHtml = computed(() => renderAnswer(props.answer, props.runId, props.sources.map(s => s.citationId)))
 const answerTitle = computed(() => props.query.replace(/[？?]+$/g, '').trim() || '根据资料生成的回答')
@@ -106,19 +113,45 @@ function eventFailed(event: RunEvent): boolean {
   if (event.kind === 'run_finished') return failedStatuses.includes(event.data.status as RunStatus)
   return false
 }
+const trace = computed(() => buildAgentTrace(props.events, {
+  loading: props.loading,
+  resultLabel: props.error ? '连接失败' : props.status === 'running' ? '' : statusLabel.value,
+  failed: Boolean(props.error || (props.status && failedStatuses.includes(props.status))),
+  sourceCount: props.sources.length,
+}))
+
 const agentSteps = computed(() => steps.value.map((event, i) => {
   const isLast = i === steps.value.length - 1
   const status = eventFailed(event)
     || (!props.loading && isLast && props.status && failedStatuses.includes(props.status))
     ? 'failed'
     : (isLast && props.loading) ? 'current' : 'done'
+  const call = trace.value.calls.get(String(event.data.call_id))
+  const query = event.kind === 'tool_started' ? traceQuery(event) : ''
+  const duration = event.kind === 'tool_finished' && call
+    ? '耗时 ' + traceSeconds(event.elapsed_ms - call.started.elapsed_ms) : ''
+  const sentCount = event.kind === 'tool_finished' ? call?.sentCount : undefined
+  const sent = sentCount === undefined ? '' : '新增送模 ' + sentCount + ' 份'
   return {
-    sequence: event.sequence,
-    time: (event.elapsed_ms / 1000).toFixed(1),
+    key: event.sequence,
+    time: (event.elapsed_ms / 1000).toFixed(1) + 's',
     label: eventLabel(event),
     status,
+    detail: [query, duration, sent].filter(Boolean).join(' · '),
   }
 }))
+const visibleSteps = computed(() => fullTrace.value ? agentSteps.value : trace.value.phases.map(phase => ({
+  key: phase.key,
+  time: phase.elapsedMs === undefined ? '' : (phase.elapsedMs / 1000).toFixed(1) + 's',
+  label: [phase.label, phase.detail].filter(Boolean).join(' · '),
+  status: phase.status,
+  detail: '',
+})))
+const inspectedStep = computed(() => agentSteps.value.find(step => step.key === inspectedStepKey.value))
+function toggleTrace() {
+  fullTrace.value = !fullTrace.value
+  inspectedStepKey.value = null
+}
 const progressLabel = computed(() => steps.value.length ? eventLabel(steps.value[steps.value.length - 1]) : '正在连接')
 function titleOf(source: RagSource) {
   return source.sourceType === 'knowledge_base' ? source.documentFilename : source.title
@@ -171,24 +204,31 @@ async function copyAnswer() {
             <span class="ai-orbit" aria-hidden="true"><i /><i /><i /></span>
           </span>
           <div class="min-w-0">
-            <p class="agent-panel__title">Agent 执行轨迹 <span>{{ steps.length }} 步</span></p>
+            <p class="agent-panel__title">Agent 执行轨迹 <span>{{ visibleSteps.length }} 步</span></p>
             <p class="agent-panel__status">{{ loading ? progressLabel : statusLabel }}</p>
           </div>
-          <span v-if="loading" class="status-dots"><i /><i /><i /></span>
+          <div class="agent-panel__actions">
+            <span v-if="loading" class="status-dots"><i /><i /><i /></span>
+            <button v-if="steps.length > trace.phases.length" type="button" class="agent-panel__toggle"
+              :aria-expanded="fullTrace" @click="toggleTrace">
+              {{ fullTrace ? '收起完整轨迹' : '查看完整轨迹' }}
+            </button>
+          </div>
         </div>
-        <div class="agent-timeline-scroll">
-          <ol class="agent-timeline">
-            <li
-              v-for="step in agentSteps"
-              :key="step.sequence"
-              class="agent-step"
-              :class="{ 'is-current': step.status === 'current', 'is-done': step.status === 'done', 'is-failed': step.status === 'failed' }"
-            >
-              <span class="agent-step__time">{{ step.time }}s</span>
-              <span>{{ step.label }}</span>
+        <div :key="fullTrace ? 'expanded' : 'condensed'" class="agent-timeline-scroll">
+          <ol class="agent-timeline" :class="{ 'agent-timeline--condensed': !fullTrace }"
+            :style="fullTrace ? undefined : { '--agent-step-count': visibleSteps.length }">
+            <li v-for="step in visibleSteps" :key="step.key" class="agent-step"
+              :class="'is-' + step.status" :aria-current="step.status === 'current' ? 'step' : undefined">
+              <span class="agent-step__time">{{ step.time }}</span>
+              <button v-if="typeof step.key === 'number' && step.detail" type="button" class="agent-step__button"
+                :title="step.detail" :aria-pressed="inspectedStepKey === step.key"
+                @click="inspectedStepKey = step.key">{{ step.label }}</button>
+              <span v-else :title="step.label">{{ step.label }}</span>
             </li>
           </ol>
         </div>
+        <p v-if="fullTrace && inspectedStep" class="agent-panel__detail">{{ inspectedStep.detail }}</p>
       </section>
       <details v-if="webDirectory.length" class="web-dir mb-3 text-xs text-ink-500">
         <summary class="cursor-pointer">发现的网页 · {{ webDirectory.length }} 个</summary>
@@ -411,7 +451,37 @@ async function copyAnswer() {
 @keyframes ring-spin {
   to { transform: rotate(360deg); }
 }
-.agent-panel :deep(.status-dots) { margin-left: auto; }
+.agent-timeline--condensed {
+  --agent-step-width: 120px;
+  width: 100%;
+  min-width: calc(2 * var(--agent-timeline-gutter) + var(--agent-step-count) * var(--agent-step-width));
+}
+.agent-timeline--condensed::before {
+  inset-inline: calc(var(--agent-timeline-gutter) + (100% - 2 * var(--agent-timeline-gutter)) / max(1, var(--agent-step-count)) / 2);
+}
+.agent-timeline--condensed .agent-step {
+  flex-grow: 1;
+  padding-inline: 8px;
+}
+.agent-panel__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+.agent-panel__toggle,
+.agent-panel__detail {
+  color: var(--text-3);
+  font-size: 11px;
+}
+.agent-panel__toggle { cursor: pointer; }
+.agent-panel__toggle:hover,
+.agent-step__button:hover { text-decoration: underline; }
+.agent-step__button { color: inherit; }
+.agent-panel__detail {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
 .web-dir :deep(summary) { color: #94a3b8; }
 .web-dir :deep(a) { color: #7ca8ff; }
 
