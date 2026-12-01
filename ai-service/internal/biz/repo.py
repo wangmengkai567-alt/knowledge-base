@@ -31,6 +31,11 @@ class UserRepo(ABC):
         ...
 
     @abstractmethod
+    async def get_by_username(self, username: str) -> User | None:
+        """根据登录用户名查用户，不存在返回 None。"""
+        ...
+
+    @abstractmethod
     async def get_by_email(self, email: str) -> User | None:
         """根据邮箱查用户，不存在返回 None。"""
         ...

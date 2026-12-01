@@ -17,7 +17,7 @@ uv run --project ai-service --no-sync python eval/run_eval.py --dataset eval/web
 uv run --project ai-service --no-sync python eval/run_eval.py --dataset eval/cross_source_scenarios.json --out eval/phase-6-cross-source-results.json
 ```
 
-设置 `EVAL_EMAIL`、`EVAL_PASSWORD` 可更换本机评测账号；默认沿用历史本机开发账号。`EVAL_BASE_URL` 默认为 `http://127.0.0.1:8084`，`EVAL_SLEEP_S` 为题间等待秒数。脚本不重试失败请求，不自动切换供应商；凭据或额度失败会停止整轮，避免继续消耗。
+设置 `EVAL_USERNAME`、`EVAL_PASSWORD` 可更换本机评测账号；默认用户名为 `admin`。`EVAL_BASE_URL` 默认为 `http://127.0.0.1:8084`，`EVAL_SLEEP_S` 为题间等待秒数。脚本不重试失败请求，不自动切换供应商；凭据或额度失败会停止整轮，避免继续消耗。
 
 同一时间只允许一轮评测，系统锁 `eval/.run_eval.lock` 随进程退出释放。已存在的结果文件不会被覆盖，重新实测需显式指定另一个清楚命名的输出路径。每题结束后保存进度，即使后续中断也保留已发生的用量与失败。
 

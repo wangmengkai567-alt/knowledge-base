@@ -10,9 +10,7 @@ import type {
   StageState,
   Chunk,
   SearchHit,
-  User,
   LoginRequest,
-  LoginResponse,
 } from '@/types'
 import {
   KbStatus,
@@ -279,17 +277,12 @@ class KBStore {
 }
 const store = new KBStore()
 
-const DEFAULT_USER: User = {
-  userId: 1,
+const DEFAULT_USER = {
+  user_id: 1,
+  username: 'admin',
   email: 'admin@company.com',
   nickname: '管理员',
-  avatarUrl: '',
-  globalRole: 1,
-  globalRoleDesc: '平台管理员',
-  tenantId: 5,
-  tenantName: '示例企业',
-  kbCount: store.kbs.length,
-  lastLoginAt: now(),
+  status: 1,
 }
 
 /* ============================== 检索逻辑 ============================== */
@@ -342,16 +335,15 @@ function handle(ctx: Ctx): any {
   // 登录
   if (pm === 'post' && path === 'users/login') {
     const body = data as LoginRequest
-    const resp: LoginResponse = {
-      accessToken: 'mock-token-' + Date.now(),
-      refreshToken: 'mock-refresh-' + Date.now(),
-      expiresIn: 7200,
-      user: { ...DEFAULT_USER, email: body?.email || DEFAULT_USER.email },
+    return {
+      access_token: 'mock-token-' + Date.now(),
+      refresh_token: 'mock-refresh-' + Date.now(),
+      expires_in: 7200,
+      user: { ...DEFAULT_USER, username: body.username },
     }
-    return ok(resp)
   }
   // 当前用户
-  if (pm === 'get' && path === 'users/me') return ok(DEFAULT_USER)
+  if (pm === 'get' && path === 'users/me') return DEFAULT_USER
 
   // 知识库列表（真实后端契约）
   if (pm === 'get' && path === 'knowledge/bases') {

@@ -1,6 +1,7 @@
-/** 当前登录用户（对齐 ai-service UserResponse：{ user_id, email, nickname, status }） */
+/** 当前登录用户（对齐 ai-service UserResponse：{ user_id, username, email, nickname, status }） */
 export interface User {
   userId: number
+  username: string
   email: string
   nickname: string
   status?: number // 1=正常 2=禁用 3=待激活
@@ -14,7 +15,7 @@ export interface User {
 }
 
 export interface LoginRequest {
-  email: string
+  username: string
   password: string
 }
 

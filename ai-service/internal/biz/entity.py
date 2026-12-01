@@ -23,6 +23,7 @@ class User:
     """用户领域对象。业务层只使用这里的字段，不直接碰数据库行或 HTTP 模型。"""
 
     id: int | None
+    username: str
     email: str
     nickname: str
     password_hash: str

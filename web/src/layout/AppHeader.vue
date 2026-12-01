@@ -22,7 +22,7 @@ watch(
 )
 
 const displayName = computed(
-  () => user.user?.nickname || user.user?.email?.split('@')[0] || '未登录',
+  () => user.user?.nickname || user.user?.username || '未登录',
 )
 const initial = computed(() => displayName.value?.trim()?.[0]?.toUpperCase() || 'U')
 

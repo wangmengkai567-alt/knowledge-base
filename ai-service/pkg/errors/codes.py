@@ -24,6 +24,7 @@ class ErrorCode:
     RATE_LIMITED: ClassVar[int] = 400006           # 请求过于频繁（限流）
     CONFLICT: ClassVar[int] = 409001              # 资源冲突（通用）
     EMAIL_EXISTS: ClassVar[int] = 409002          # 邮箱已注册（冲突）
+    USERNAME_EXISTS: ClassVar[int] = 409003       # 用户名已注册（冲突）
 
     # ── 5xx 服务端错误 ──
     

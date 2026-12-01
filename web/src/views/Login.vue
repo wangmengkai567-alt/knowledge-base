@@ -14,9 +14,9 @@ const router = useRouter()
 const { root, onMove } = usePagePointer()
 const mag = useMagnetic(0.18)
 
-const REMEMBER_KEY = 'ai_kb_remember_email'
+const REMEMBER_KEY = 'ai_kb_remember_username'
 const form = reactive({
-  email: localStorage.getItem(REMEMBER_KEY) ?? '',
+  username: localStorage.getItem(REMEMBER_KEY) ?? '',
   password: '',
   remember: !!localStorage.getItem(REMEMBER_KEY),
 })
@@ -25,14 +25,15 @@ const showPwd = ref(false)
 
 async function onSubmit() {
   if (loading.value) return
-  if (!form.email || !form.password) {
-    ElMessage.warning('请输入邮箱与密码')
+  const username = form.username.trim()
+  if (!username || !form.password) {
+    ElMessage.warning('请输入用户名和密码')
     return
   }
   loading.value = true
   try {
-    await user.login(form.email, form.password)
-    if (form.remember) localStorage.setItem(REMEMBER_KEY, form.email)
+    const session = await user.login(username, form.password)
+    if (form.remember) localStorage.setItem(REMEMBER_KEY, session.user.username)
     else localStorage.removeItem(REMEMBER_KEY)
     ElMessage.success('登录成功')
     router.push((route.query.redirect as string) || '/home')
@@ -123,7 +124,7 @@ async function onSubmit() {
 
         <label class="login-field">
           <el-icon><User /></el-icon>
-          <input v-model="form.email" type="text" placeholder="请输入邮箱" autocomplete="username" />
+          <input v-model="form.username" type="text" placeholder="请输入用户名" autocomplete="username" aria-label="用户名" />
         </label>
         <label class="login-field">
           <el-icon><Lock /></el-icon>

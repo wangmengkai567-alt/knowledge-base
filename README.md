@@ -29,6 +29,8 @@ Copy-Item ai-service/.env.example ai-service/.env
 
 `AI_SERVER__WORKERS` 必须为 **1**；关键词索引是进程内状态。保留既有向量与上传文件，不为启用工具问答重新上传全部资料。
 
+登录使用用户名和密码。升级时，已有账号自动获得基于邮箱前缀的用户名，重名时附加用户 ID。注册时指定唯一用户名，并填写账号邮箱。
+
 ## Docker 运行与显式迁移
 
 使用 Docker Compose V2，在项目根目录执行命令。先按上文填写根目录 `.env`，包括 `POSTGRES_PASSWORD`。Compose 提供前端、FastAPI、PostgreSQL 和 Redis。前端镜像构建时执行 `npm ci` 与 `npm run build`，运行时由 Nginx 提供页面并把同源 `/api` 转发给后端。流式问答事件收到后立即转发。
@@ -53,7 +55,7 @@ docker compose -f deployments/docker/docker-compose.yaml --env-file .env up -d -
 
 ### 迁移已有账号的模型配置
 
-在第一次启动新版本前，将部署时正在使用的模型配置保留在根目录 `.env`，并把 `AI_MODEL_SETTINGS_IMPORT_EMAIL` 设为需要接收配置的**已有账号**的登录邮箱。后端启动时只为该账号导入旧配置，保留它的现有向量，并在该账号已经有页面配置时跳过导入。登录确认页面中的配置后，可移除导入变量和旧模型凭据。首次部署的站点直接在页面配置模型。
+在第一次启动新版本前，将部署时正在使用的模型配置保留在根目录 `.env`，并把 `AI_MODEL_SETTINGS_IMPORT_EMAIL` 设为需要接收配置的**已有账号**的邮箱。后端启动时只为该账号导入旧配置，保留它的现有向量，并在该账号已经有页面配置时跳过导入。登录确认页面中的配置后，可移除导入变量和旧模型凭据。首次部署的站点直接在页面配置模型。
 
 ### 日常启动与升级
 
@@ -111,7 +113,7 @@ npm run dev
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
-| POST | `/api/v1/users/register`、`/api/v1/users/login` | 注册、登录 |
+| POST | `/api/v1/users/register`、`/api/v1/users/login` | 注册、用用户名登录 |
 | GET/POST | `/api/v1/knowledge/bases` | 列表、创建知识库 |
 | GET/PATCH/DELETE | `/api/v1/knowledge/bases/{id}` | 知识库详情、更新、删除 |
 | POST/GET | `/api/v1/knowledge/bases/{kb_id}/documents` | 上传、文档列表 |

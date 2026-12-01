@@ -16,6 +16,7 @@ def user_po_to_do(po: UserPO) -> User:
     """PO → DO 转换。"""
     return User(
         id=po.id,
+        username=po.username,
         email=po.email,
         nickname=po.nickname,
         password_hash=po.password_hash,

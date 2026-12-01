@@ -25,6 +25,7 @@ class AuthService:
     async def register(self, request: RegisterRequest) -> UserResponse:
         # 调用注册业务，并将新用户转换为接口响应。
         user = await self._auth_biz.register(
+            username=request.username,
             email=request.email,
             password=request.password,
             nickname=request.nickname,
@@ -36,7 +37,7 @@ class AuthService:
     ) -> LoginResponse:
         # 调用登录业务，将用户信息和登录令牌一起返回。
         user, access_token, refresh_token, expires_in = await self._auth_biz.login(
-            email=request.email,
+            username=request.username,
             password=request.password,
             user_agent=user_agent,
         )

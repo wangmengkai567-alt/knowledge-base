@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from typing import TYPE_CHECKING
 
-from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy import or_, select, update
+from sqlalchemy.exc import IntegrityError
 
-from internal.biz.entity import User
 from internal.biz.repo import UserRepo
 from internal.data.converter import user_po_to_do
 from internal.data.models import UserPO
+from pkg.errors.base import APIError
+from pkg.errors.codes import ErrorCode
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    from internal.biz.entity import User
 
 
 class SQLAlchemyUserRepo(UserRepo):
@@ -24,15 +32,33 @@ class SQLAlchemyUserRepo(UserRepo):
         """保存用户及密码哈希，提交并刷新后返回带数据库 ID 的用户对象。"""
         async with self._session_factory() as session:
             po = UserPO(
+                username=user.username,
                 email=user.email,
                 nickname=user.nickname,
                 password_hash=user.password_hash,
                 status=user.status,
             )
             session.add(po)
-            await session.commit()
+            try:
+                await session.commit()
+            except IntegrityError:
+                await session.rollback()
+                matches = (await session.execute(select(UserPO.username, UserPO.email).where(or_(
+                    UserPO.username == user.username, UserPO.email == user.email,
+                )))).all()
+                if any(match.username == user.username for match in matches):
+                    raise APIError(ErrorCode.USERNAME_EXISTS, "USERNAME_EXISTS", "用户名已被使用") from None
+                if any(match.email == user.email for match in matches):
+                    raise APIError(ErrorCode.EMAIL_EXISTS, "EMAIL_EXISTS", "邮箱已被使用") from None
+                raise
             await session.refresh(po)
             return user_po_to_do(po)
+
+    async def get_by_username(self, username: str) -> User | None:
+        """按登录用户名查询用户。"""
+        async with self._session_factory() as session:
+            po = await session.scalar(select(UserPO).where(UserPO.username == username))
+            return user_po_to_do(po) if po is not None else None
 
     async def get_by_email(self, email: str) -> User | None:
         """按邮箱查询用户；没有对应记录时返回 None。"""

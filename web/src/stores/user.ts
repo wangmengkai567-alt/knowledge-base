@@ -18,8 +18,8 @@ export const useUserStore = defineStore('user', () => {
     return !!sessionToken && token.value === sessionToken && localStorage.getItem(ACCESS_TOKEN) === sessionToken
   }
 
-  async function login(email: string, password: string) {
-    const res = await authApi.login({ email, password })
+  async function login(username: string, password: string) {
+    const res = await authApi.login({ username, password })
     user.value = null
     localStorage.setItem(ACCESS_TOKEN, res.accessToken)
     localStorage.setItem('refresh_token', res.refreshToken)

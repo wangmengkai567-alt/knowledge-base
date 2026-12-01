@@ -22,7 +22,7 @@ GOLDEN = ROOT / "golden_set.json"
 OUT = ROOT / "phase-6-golden-results.json"
 LOCK = ROOT / ".run_eval.lock"
 BASE = os.environ.get("EVAL_BASE_URL", "http://127.0.0.1:8084")
-EMAIL = os.environ.get("EVAL_EMAIL", "admin@company.com")
+USERNAME = os.environ.get("EVAL_USERNAME", "admin")
 PASSWORD = os.environ.get("EVAL_PASSWORD", "Admin@1234")
 SLEEP_S = float(os.environ.get("EVAL_SLEEP_S", "3.0"))
 
@@ -94,7 +94,7 @@ def http_json(method: str, path: str, token: str | None = None, body: dict | Non
 
 
 def login() -> str:
-    data = http_json("POST", "/api/v1/users/login", body={"email": EMAIL, "password": PASSWORD}, timeout=20)
+    data = http_json("POST", "/api/v1/users/login", body={"username": USERNAME, "password": PASSWORD}, timeout=20)
     return data["access_token"]
 
 

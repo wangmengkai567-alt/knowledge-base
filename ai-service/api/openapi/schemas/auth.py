@@ -7,15 +7,23 @@ DTO 对外暴露（OpenAPI schema），DO 内部使用。
 
 from __future__ import annotations
 
-from pydantic import BaseModel, EmailStr, Field
+from typing import TYPE_CHECKING, Annotated
 
-from internal.biz.entity import User
+from pydantic import AfterValidator, BaseModel, EmailStr, Field
+
+from internal.biz.usernames import validate_username
+
+if TYPE_CHECKING:
+    from internal.biz.entity import User
+
+Username = Annotated[str, AfterValidator(validate_username)]
 
 
 class RegisterRequest(BaseModel):
     """注册请求 DTO。"""
 
-    email: EmailStr = Field(description="登录邮箱，全局唯一")
+    username: Username = Field(description="登录用户名，全局唯一")
+    email: EmailStr = Field(description="账号邮箱，全局唯一")
     password: str = Field(min_length=8, max_length=64, description="密码，8~64 字符")
     nickname: str = Field(min_length=1, max_length=64, description="显示名称")
 
@@ -23,7 +31,7 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     """登录请求 DTO。"""
 
-    email: EmailStr = Field(description="登录邮箱")
+    username: Username = Field(description="登录用户名")
     password: str = Field(description="密码")
 
 
@@ -37,7 +45,8 @@ class UserResponse(BaseModel):
     """用户信息响应 DTO。"""
 
     user_id: int = Field(description="用户 ID")
-    email: str = Field(description="登录邮箱")
+    username: str = Field(description="登录用户名")
+    email: str = Field(description="账号邮箱")
     nickname: str = Field(description="显示名称")
     status: int = Field(description="用户状态：1=正常, 2=禁用, 3=待激活")
 
@@ -46,6 +55,7 @@ class UserResponse(BaseModel):
         """DO → DTO 转换。"""
         return cls(
             user_id=user.id,
+            username=user.username,
             email=user.email,
             nickname=user.nickname,
             status=user.status,

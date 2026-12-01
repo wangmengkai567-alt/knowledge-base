@@ -189,8 +189,11 @@ class HTTPServer:
             # 启动时幂等建表（已存在则跳过）
             if self._engine is not None:
                 from internal.data.models import Base
+                from internal.data.username_migration import migrate_usernames
+
                 async with self._engine.begin() as conn:
                     await conn.run_sync(Base.metadata.create_all)
+                    await migrate_usernames(conn)
                 await _drop_unused_shell_columns(self._engine)
             if self._ensure_pgvector and self._engine is not None:
                 from internal.data.vector_store.pgvector import ensure_pgvector_schema

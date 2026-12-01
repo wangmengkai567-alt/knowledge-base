@@ -10,6 +10,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     SmallInteger,
@@ -18,6 +19,8 @@ from sqlalchemy import (
     func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from internal.biz.usernames import USERNAME_MAX_LENGTH
 
 
 class Base(DeclarativeBase):
@@ -33,6 +36,7 @@ class UserPO(Base):
     __table_args__ = (
         # 与 constants.UserStatus(1=ACTIVE, 2=DISABLED, 3=PENDING) 保持一致
         CheckConstraint("status IN (1, 2, 3)", name="ck_users_status"),
+        Index("uq_users_username", "username", unique=True),
     )
 
     # BigInteger().with_variant(Integer, "sqlite")：
@@ -43,6 +47,7 @@ class UserPO(Base):
         primary_key=True,
         autoincrement=True,
     )
+    username: Mapped[str] = mapped_column(String(USERNAME_MAX_LENGTH), nullable=False)
     email: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
     nickname: Mapped[str] = mapped_column(String(64), nullable=False)
     password_hash: Mapped[str] = mapped_column(String(256), nullable=False)

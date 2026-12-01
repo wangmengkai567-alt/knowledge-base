@@ -64,14 +64,20 @@ class AuthBiz:
         self._session_config = session_config
         self._security_config = security_config or SecurityConfig()
 
-    async def register(self, email: str, password: str, nickname: str) -> User:
+    async def register(self, username: str, email: str, password: str, nickname: str) -> User:
         """用户注册。
 
-        1. 检查邮箱是否已注册
+        1. 检查用户名和邮箱是否已注册
         2. 密码强度校验
         3. bcrypt 加密密码（用 asyncio.to_thread 包装，避免阻塞事件循环）
         4. 创建用户
         """
+        if await self._user_repo.get_by_username(username) is not None:
+            raise APIError(
+                code=ErrorCode.USERNAME_EXISTS,
+                reason="USERNAME_EXISTS",
+                message="用户名已被使用",
+            )
         existing = await self._user_repo.get_by_email(email)
         if existing is not None:
             raise APIError(
@@ -90,6 +96,7 @@ class AuthBiz:
 
         user = User(
             id=None,
+            username=username,
             email=email,
             nickname=nickname,
             password_hash=password_hash,
@@ -97,11 +104,11 @@ class AuthBiz:
         )
 
         created = await self._user_repo.create(user)
-        logger.info("user_registered", user_id=created.id, email=created.email)
+        logger.info("user_registered", user_id=created.id, username=created.username)
         return created
 
     async def login(
-        self, email: str, password: str, user_agent: str = ""
+        self, username: str, password: str, user_agent: str = ""
     ) -> tuple[User, str, str, int]:
         """用户登录。
 
@@ -115,12 +122,12 @@ class AuthBiz:
         - 用户不存在和密码错误返回相同消息，防止枚举。
         - 登录失败计数，超过阈值锁定账户。
         """
-        user = await self._user_repo.get_by_email(email)
+        user = await self._user_repo.get_by_username(username)
         if user is None:
             raise APIError(
                 code=ErrorCode.UNAUTHORIZED,
                 reason="INVALID_CREDENTIALS",
-                message="Invalid email or password",
+                message="用户名或密码错误",
             )
 
         # 暴力破解防护：检查失败次数
@@ -135,7 +142,7 @@ class AuthBiz:
             raise APIError(
                 code=ErrorCode.UNAUTHORIZED,
                 reason="INVALID_CREDENTIALS",
-                message="Invalid email or password",
+                message="用户名或密码错误",
             )
 
         if user.status == UserStatus.DISABLED:
@@ -151,7 +158,7 @@ class AuthBiz:
 
         await self._user_repo.update_last_login(user.id, datetime.now(timezone.utc))
 
-        logger.info("user_login", user_id=user.id, email=user.email)
+        logger.info("user_login", user_id=user.id, username=user.username)
         return user, access_token, refresh_token, expires_in
 
     async def logout(self, access_token: str) -> None:
