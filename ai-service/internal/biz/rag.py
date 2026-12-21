@@ -508,6 +508,7 @@ class RAGBiz:
                     "tool_finished",
                     call_id=call.id,
                     tool=call.name,
+                    origin=origin,
                     status=result_tool.status,
                     source_count=len(result_tool.sources),
                     errors=[error.code for error in result_tool.errors],
@@ -516,6 +517,8 @@ class RAGBiz:
                     directory=[asdict(entry) for entry in result_tool.directory],
                     matches=result_tool.matches,
                     selection=result_tool.selection,
+                    **({"retrieval_document_ids": result_tool.retrieval_document_ids}
+                       if origin == "program" and result_tool.retrieval_document_ids is not None else {}),
                 )
                 self._check_active(run, session)
                 if result_tool.errors or result_tool.status in ("error", "partial"):

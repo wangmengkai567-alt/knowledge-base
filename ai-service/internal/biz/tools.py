@@ -362,7 +362,8 @@ class ReadOnlyToolExecutor:
             self._bound_result(result, query=session.question)
         except ToolError as exc:
             result = ToolResult(call.id, call.name, "error", errors=[*result.errors, ToolFailure(exc.code, exc.message)],
-                                diagnostics=result.diagnostics, budget_diagnostics=result.budget_diagnostics)
+                                diagnostics=result.diagnostics, budget_diagnostics=result.budget_diagnostics,
+                                retrieval_document_ids=result.retrieval_document_ids)
             # 必要错误本身也必须满足限额；放不下时向运行层明确报错。
             self._bound_result(result, query=session.question)
         if result.selection is not None:
@@ -458,6 +459,7 @@ class ReadOnlyToolExecutor:
                 call.name,
                 "success" if sources else "empty",
                 sources=sources,
+                retrieval_document_ids=[hit.document_id for hit in hits],
             )
         # 网页搜索：将结果网址登记为本次目录，并将搜索摘要与目录编号关联。
         elif isinstance(arguments, WebSearchArguments):

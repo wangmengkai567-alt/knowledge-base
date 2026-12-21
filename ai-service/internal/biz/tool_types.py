@@ -147,6 +147,7 @@ class ToolResult:
     selection: dict | None = None
     # 程序记录的工具裁剪原因、实际 token/字节数和保留的原文范围，不作为网页正文证据。
     budget_diagnostics: list[dict] = field(default_factory=list)
+    retrieval_document_ids: list[int] | None = None
 
     def source_values(self) -> list[dict]:
         # 将内部来源对象转成模型可读取的资料，同时保留可追溯的位置。
