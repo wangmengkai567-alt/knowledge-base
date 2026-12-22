@@ -32,6 +32,8 @@ _RERANK_CANDIDATE_FLOOR = 32  # 请求候选数量的下限，避免 top_k 较�
 _CROSS_BASE_RERANK_LIMIT = 100
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Iterator
+
     from internal.biz.entity import EmbeddingResult
     from internal.biz.repo import ChunkRepo, DocumentRepo, EmbeddingProvider, Reranker, Retriever
 
@@ -49,6 +51,50 @@ async def _gather_retrieval(tasks: list[asyncio.Task[_Result]]) -> list[_Result]
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         raise
+
+
+def _allocate_candidates(hits: list[RetrievalResult], top_k: int, part_count: int) -> list[RetrievalResult]:
+    """按分项 Top-1、库、分项 Top-2、文档和剩余候选依次分配。"""
+    hits.sort(key=lambda hit: (hit.score is not None, hit.score), reverse=True)
+    by_part: list[list[tuple[float, RetrievalResult]]] = [[] for _ in range(part_count)]
+    for hit in hits:
+        for part, similarity in hit.focused_scores.items():
+            by_part[part - 1].append((similarity, hit))
+    top_by_part = [
+        [hit for _, hit in sorted(candidates, key=lambda pair: pair[0], reverse=True)[:2]]
+        for candidates in by_part
+    ]
+
+    selected: dict[int, RetrievalResult] = {}
+
+    def fill(candidates: Iterable[RetrievalResult]) -> None:
+        for hit in candidates:
+            if len(selected) >= top_k:
+                break
+            selected.setdefault(hit.chunk_id, hit)
+
+    def one_per(key: Callable[[RetrievalResult], int]) -> Iterator[RetrievalResult]:
+        seen = {key(hit) for hit in selected.values()}
+        for hit in hits:
+            value = key(hit)
+            if value not in seen:
+                seen.add(value)
+                yield hit
+
+    fill(part[0] for part in top_by_part if part)
+    fill(one_per(lambda hit: hit.knowledge_base_id))
+    fill(part[1] for part in top_by_part if len(part) > 1)
+    fill(one_per(lambda hit: hit.document_id))
+    fill(hits)
+
+    missed_parts = [
+        {"part": index, "reason": "top_k_truncated" if part else "not_recalled"}
+        for index, part in enumerate(top_by_part, 1)
+        if not any(hit.chunk_id in selected for hit in part)
+    ]
+    if missed_parts:
+        logger.info("part_coverage_incomplete", missed_parts=missed_parts)
+    return list(selected.values())
 
 
 class RetrievalBiz:
@@ -83,7 +129,7 @@ class RetrievalBiz:
         # 开启重排后，结合分数门槛和问题中的术语筛选资料，避免保留无关候选。
         self._min_relevance = min_relevance if self._rerank_enabled else 0.0
         self._query_expand_enabled = query_expand_enabled
-        self._max_query_variants = max(1, max_query_variants)
+        self._max_query_variants = max_query_variants
         self._rrf_k = rrf_k
 
     async def retrieve_many(
@@ -94,46 +140,19 @@ class RetrievalBiz:
         if rerank is True and not self._rerank_enabled:
             raise RAGError(reason="RERANK_UNAVAILABLE", message="当前问答服务未启用重排")
         use_rerank = self._rerank_enabled if rerank is None else rerank
+        plan = plan_query(
+            query, expand=self._query_expand_enabled, max_variants=self._max_query_variants,
+            prioritize_parts=prioritize_parts and not use_rerank,
+        )
         hits = await self._retrieve_from_bases(
-            query, knowledge_base_ids, top_k,
+            plan, knowledge_base_ids, top_k,
             rerank=use_rerank,
-            apply_threshold=True, dedupe_by_document=False, prioritize_parts=prioritize_parts,
+            apply_threshold=True, dedupe_by_document=False,
         )
         # 只有同类型、同计算方式的分数可跨库比较，不能直接混排余弦分与 RRF 分。
         if len({(hit.score_type, hit.score_method) for hit in hits}) > 1:
             raise RAGError(reason="INCOMPARABLE_SCORES", message="不同类型的检索分不能混合排序")
-        hits.sort(key=lambda hit: (hit.score is not None, hit.score), reverse=True)
-        # 跨库比较先为每个有相关命中的授权库、再为不同文档保留候选；
-        # 避免同库或同文档的多个分块占满全局 top_k；这里只分配各库已通过相关性筛选的结果。
-        by_kb, by_doc, rest = [], [], []
-        seen_kbs, seen_docs = set(), set()
-        for hit in hits:
-            key = (hit.knowledge_base_id, hit.document_id)
-            if hit.knowledge_base_id not in seen_kbs:
-                by_kb.append(hit)
-            elif key not in seen_docs:
-                by_doc.append(hit)
-            else:
-                rest.append(hit)
-            seen_kbs.add(hit.knowledge_base_id)
-            seen_docs.add(key)
-        focused: list[RetrievalResult] = []
-        if not use_rerank and len(by_kb) > 1:
-            # 保留每个分项在授权库范围内最强的两个语义证据，再按通用分数填余量。
-            by_part: dict[int, list[tuple[float, RetrievalResult]]] = {}
-            for hit in hits:
-                for part, score in hit.focused_scores.items():
-                    by_part.setdefault(part, []).append((score, hit))
-            for candidates in by_part.values():
-                candidates.sort(key=lambda candidate: candidate[0], reverse=True)
-            for rank in zip_longest(*(candidates[:2] for _, candidates in sorted(by_part.items()))):
-                focused.extend(candidate[1] for candidate in rank if candidate is not None)
-        selected: dict[int, RetrievalResult] = {}
-        for hit in [*by_kb, *focused, *by_doc, *rest]:
-            selected.setdefault(hit.chunk_id, hit)
-            if len(selected) == top_k:
-                break
-        return list(selected.values())
+        return _allocate_candidates(hits, top_k, len(plan.focused_variants))
 
     async def retrieve(
         self,
@@ -154,35 +173,24 @@ class RetrievalBiz:
             RAG 必须关闭，否则长文档其余相关块进不了 LLM）
         6. 可选重排序（Reranker，整条链路只在这里排一次）
         """
+        plan = plan_query(query, expand=self._query_expand_enabled, max_variants=self._max_query_variants)
         return await self._retrieve_from_bases(
-            query, (knowledge_base_id,), top_k, rerank=self._rerank_enabled,
+            plan, (knowledge_base_id,), top_k, rerank=self._rerank_enabled,
             apply_threshold=apply_threshold, dedupe_by_document=dedupe_by_document,
         )
 
     async def _retrieve_from_bases(
         self,
-        query: str,
+        plan: QueryPlan,
         knowledge_base_ids: list[int] | tuple[int, ...],
         top_k: int,
         *,
         rerank: bool,
         apply_threshold: bool,
         dedupe_by_document: bool,
-        prioritize_parts: bool = False,
     ) -> list[RetrievalResult]:
-        if not knowledge_base_ids:
+        if not knowledge_base_ids or top_k <= 0:
             return []
-        if not query or not query.strip():
-            logger.warning("empty_query_skip_retrieval")
-            return []
-
-        preserve_part_coverage = prioritize_parts and not rerank and len(set(knowledge_base_ids)) > 1
-        plan = plan_query(
-            query,
-            expand=self._query_expand_enabled,
-            max_variants=self._max_query_variants,
-            prioritize_parts=prioritize_parts,
-        )
         if not plan.original:
             logger.warning("empty_query_skip_retrieval")
             return []
@@ -204,14 +212,15 @@ class RetrievalBiz:
             return await self._collect_candidates(
                 plan, vectors, knowledge_base_id, document_ids, top_k,
                 dedupe_by_document=dedupe_by_document,
-                preserve_part_coverage=preserve_part_coverage,
             )
 
         tasks = [asyncio.create_task(retrieve_base(kid)) for kid in dict.fromkeys(knowledge_base_ids)]
         batches = await _gather_retrieval(tasks)
         batches = [batch for batch in batches if batch]
         if not rerank or not batches:
-            return [hit for batch in batches for hit in batch[:top_k]]
+            # 库内截断只限制普通候选，分项候选留给全局 Top-k 分配。
+            return [hit for batch in batches for rank, hit in enumerate(batch)
+                    if rank < top_k or hit.focused_scores]
 
         if len(tasks) == 1:
             candidates = batches[0]
@@ -244,7 +253,6 @@ class RetrievalBiz:
         top_k: int,
         *,
         dedupe_by_document: bool,
-        preserve_part_coverage: bool,
     ) -> list[RetrievalResult]:
         # 根据查询计划执行检索，返回分块 ID 和各路检索分数。
         with measure_latency("recall"):
@@ -254,7 +262,6 @@ class RetrievalBiz:
                 top_k=top_k,
                 filter_metadata={"knowledge_base_id": knowledge_base_id},
                 document_ids=document_ids,
-                preserve_part_coverage=preserve_part_coverage,
             )
 
         if not raw_results:
@@ -327,8 +334,6 @@ class RetrievalBiz:
         top_k: int,
         filter_metadata: dict,
         document_ids: list[int],
-        *,
-        preserve_part_coverage: bool,
     ) -> list[RetrievedChunk]:
         """用查询变体的向量并行检索，再用 RRF 融合。"""
         if len(vectors) != len(plan.embed_texts):
@@ -372,23 +377,15 @@ class RetrievalBiz:
                     for score in item.scores
                 )
         focused_scores: dict[int, dict[int, float]] = {}
-        if plan.focused_variants and fused:
-            scores = dict(fused)
-            first_hits = []
-            for index, (text, ranked) in enumerate(zip(plan.variants, ranked_lists, strict=True)):
-                if not ranked or text not in plan.focused_variants:
-                    continue
-                first_hits.append(ranked[0].chunk_id)
-                if not preserve_part_coverage:
-                    continue
+        if plan.focused_variants:
+            # 多分项计划的第 0 路是原句，其余路按分项顺序登记向量分。
+            for index, ranked in enumerate(ranked_lists[1:], 1):
                 semantic = sorted(
                     ((score.value, item.chunk_id) for item in ranked for score in item.scores if score.kind == "vector"),
                     reverse=True,
                 )
                 for similarity, chunk_id in semantic[:2]:
                     focused_scores.setdefault(chunk_id, {})[index] = similarity
-            fused = [(chunk_id, scores[chunk_id])
-                     for chunk_id in dict.fromkeys([fused[0][0], *focused_scores, *first_hits, *scores])]
         return [RetrievedChunk(cid, score, "rrf", method,
                                [*traces[cid], SourceScore("rrf", score, method)], focused_scores.get(cid, {}))
                 for cid, score in fused]

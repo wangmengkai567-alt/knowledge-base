@@ -81,4 +81,5 @@ eval/.run_eval.lock
 design/
 docs/
 /eval/*.json
+!/eval/part_coverage_cases.json
 /eval/*.pending

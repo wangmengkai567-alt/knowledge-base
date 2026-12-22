@@ -19,6 +19,22 @@ uv run --project ai-service --no-sync python eval/run_eval.py --dataset eval/cro
 
 设置 `EVAL_USERNAME`、`EVAL_PASSWORD` 可更换本机评测账号；默认用户名为 `admin`。`EVAL_BASE_URL` 默认为 Compose 的 `web` 入口 `http://127.0.0.1:8085`，`EVAL_SLEEP_S` 为题间等待秒数。脚本不重试失败请求，不自动切换供应商；凭据或额度失败会停止整轮，避免继续消耗。
 
+### 首查分项覆盖回放
+
+[公开分项题集](part_coverage_cases.json)包含五个场景。使用专用 Compose 实例和评测账号，在模型设置页配置 Chat 与 Embedding，再通过 `EVAL_USERNAME`、`EVAL_PASSWORD` 指定该账号。两次回放共用同一数据库、上传卷和模型配置。用 `--seed` 导入一次虚构资料，运行前核对各库的文件名、正文和就绪状态。知识库名称从当前账号的目录解析，找不到库名或出现重名时停止。
+
+在专用实例的 `ai-service` 环境中设置 `AI_LOG__LEVEL=DEBUG` 和 `AI_LOG__FORMAT=json`。每轮开始前重启后端清空查询缓存，按题集顺序串行执行。以下 PowerShell 示例先运行 `a3be09f`，切换到修改版并重启后，将 `--revision` 与 `--out` 改为本轮值，其他参数保持一致。
+
+```powershell
+$env:EVAL_BASE_URL = 'http://127.0.0.1:8085'
+uv run --project ai-service python eval/replay_part_coverage.py --seed
+uv run --project ai-service python eval/replay_part_coverage.py --revision a3be09f `
+  --backend-container ai-service --run-dir ai-service/data/answer-runs `
+  --out eval/part_coverage_baseline.json
+```
+
+八库题显式使用 `top_k=8`、`rerank=false`。结果保存解析后的库名和 ID、首查耗时、首查和最终送模资料的分项覆盖，以及已发布引用对照文档版本和分块原文的结果。覆盖要求库名、文件名和预设原文都匹配。Embedding 输入数来自缓存之后的上游请求日志，并和当前快照里的供应商调用次数核对。只有上游明确返回 token 且日志保留该值时才记录实际总量。若基线也要采集这项数据，只将 `embedding_api_success` 中的 `provider_total_tokens` 日志字段同步到基线，检索及问答代码使用原版本。
+
 同一时间只允许一轮评测，系统锁 `eval/.run_eval.lock` 随进程退出释放。已存在的结果文件不会被覆盖，重新实测需显式指定另一个清楚命名的输出路径。每题结束后保存进度，即使后续中断也保留已发生的用量与失败。
 
 ## 证据与版本

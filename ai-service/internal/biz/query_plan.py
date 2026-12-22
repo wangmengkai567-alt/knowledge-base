@@ -8,12 +8,16 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from internal.biz.constants import KNOWLEDGE_SEARCH_SUBQUERY_CHAR_LIMIT
-
 # 英文和数字查询词的提取规则。
 _EN_WORD = re.compile(r"[a-zA-Z0-9]+")
 # 中文查询片段的提取规则。
 _ZH_RUN = re.compile(r"[\u4e00-\u9fff]+")
+_QUESTION_CLAUSE = re.compile(r"([^；;？?。\r\n]+)([；;？?。\r\n]*)")
+_QUESTION_WORD = re.compile(
+    r"如何|怎么|怎样|什么|哪个|哪些|多少|多久|多长|何时|是否|能否|周几|哪[天年周月]|几[个次天秒]"
+    r"|\b(?:what|which|how|when|where|why|who)\b", re.IGNORECASE,
+)
+_MAX_FOCUSED_PARTS = 4
 
 # 清理查询两端的空白和标点。
 _PUNCT_EDGE = re.compile(r"^[\s，,。.!！？?、；;：:]+|[\s，,。.!！？?、；;：:]+$")
@@ -189,19 +193,42 @@ def question_parts(query: str) -> list[str]:
     ))
 
 
+def _focused_questions(query: str) -> tuple[str, ...]:
+    """在折叠换行前识别独立问句，排除陈述背景和共用一个谓语的专名列表。"""
+    parts: dict[str, None] = {}
+    for clause, ending in _QUESTION_CLAUSE.findall(query):
+        explicit_question = "?" in ending or "？" in ending
+        if "。" in ending and not explicit_question:
+            continue
+        split = question_parts(clause)
+        if len(split) > 1 and all(_QUESTION_WORD.search(part) for part in split):
+            questions = split
+        elif explicit_question or _QUESTION_WORD.search(clause):
+            questions = [clause]
+        else:
+            continue
+        for part in questions:
+            normalized = " ".join(part.casefold().split())
+            if normalized:
+                parts.setdefault(normalized, None)
+            if len(parts) == _MAX_FOCUSED_PARTS:
+                return tuple(parts)
+    return tuple(parts) if len(parts) > 1 else ()
+
+
 def plan_query(
     query: str, *, expand: bool = True, max_variants: int = 3, prioritize_parts: bool = False,
 ) -> QueryPlan:
     """生成去重的查询变体、BM25 关键词和重排查询，不执行模型调用。
 
-    expand=False 时仅使用原问题作为向量查询；开启时按 max_variants 限制变体数量。
-    固定术语表中的对译词用于补充关键词和重排查询。
+    多分项首查使用原句和各分项原文，分项的关键词仅从自身提取。
+    普通查询按 max_variants 扩展，固定术语表用于补充关键词和重排查询。
     """
-    original = " ".join((query or "").strip().split())
-    if not original:
+    focus = _focused_questions(query or "") if expand and prioritize_parts else ()
+    normalized = " ".join((query or "").casefold().split())
+    if not normalized:
         return QueryPlan(original="", lexical="", variants=())
 
-    normalized = original.casefold()
     stripped = _strip_question_wrappers(normalized)
     core = stripped or normalized
     lexical = extract_keywords(core) or core
@@ -210,20 +237,9 @@ def plan_query(
         lexical = _join_unique(lexical, synonym_terms)
 
     english_core = _to_english_terms(core)
-    parts = question_parts(normalized) if prioritize_parts else []
-    questions = re.findall(r"([^；;？?。\n]+)[？?]", normalized) if prioritize_parts else []
-    if questions and len(normalized) > KNOWLEDGE_SEARCH_SUBQUERY_CHAR_LIMIT:
-        # 长问题用一个短变体覆盖显式问句，完整背景仍在原查询中。
-        parts.insert(0, "；".join(question.strip() for question in questions))
-    # 多个独立问句优先检索各自的术语，避免把其他分项的术语混入本条查询。
-    if len(questions) > 1 and len(normalized) <= KNOWLEDGE_SEARCH_SUBQUERY_CHAR_LIMIT:
-        focus = [question.strip() for question in questions]
-    else:
-        terms = query_english_terms(normalized)
-        focus = [_join_unique(part, terms) for part in parts] if len(parts) > 1 else []
-    variants = [normalized]
-    if expand:
-        variants = list(dict.fromkeys([normalized, *focus, english_core, core, lexical]))[:max(1, max_variants)]
+    variants = (normalized, *focus)
+    if expand and not focus:
+        variants = tuple(dict.fromkeys((normalized, english_core, core, lexical)))[:max(1, min(max_variants, 5))]
 
     rerank_query = english_core
     if synonym_terms:
@@ -232,10 +248,10 @@ def plan_query(
     return QueryPlan(
         original=normalized,
         lexical=lexical,
-        variants=tuple(variants),
+        variants=variants,
         rerank_query=rerank_query,
         synonym_terms=synonym_terms,
-        focused_variants=tuple(variant for variant in variants[1:] if variant in focus),
+        focused_variants=focus,
     )
 
 

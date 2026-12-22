@@ -142,6 +142,7 @@ class OpenAIEmbedding(EmbeddingProvider):
                 dimension=len(vectors[0]) if vectors else 0,
                 prompt_tokens=prompt_tokens,
                 total_tokens=total_tokens,
+                provider_total_tokens=usage_data.get("total_tokens"),
             )
             return EmbeddingResult(
                 vectors=vectors,

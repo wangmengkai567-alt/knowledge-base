@@ -1,0 +1,79 @@
+{
+  "knowledge_bases": [
+    {
+      "name": "Atlas",
+      "documents": [
+        {"filename": "atlas-cutover.md", "content": "# Atlas A17 切换手册\n\nAtlas A17 的主备切换时限是 45 秒。切换完成后值班工程师核对健康探针。"},
+        {"filename": "vega-release.md", "content": "# Vega V42 发布手册\n\nVega V42 每周四发布。值班人员必须在发布窗口复核变更清单。"},
+        {"filename": "orion-audit.md", "content": "# Orion O91 审计规定\n\nOrion O91 的审计日志保存 90 天。达到保留期限后由仓储系统归档。"},
+        {"filename": "sandbox-r17.md", "content": "# Atlas R-17 Sandbox 审批\n\nAtlas R-17 的 sandbox 审批编号是 SB-204。该编号应填写在演练登记表。"}
+      ]
+    },
+    {"name": "Boreal", "documents": [{"filename": "boreal.md", "content": "# Boreal 工单\n\nBoreal 的工单按创建时间展示，关闭工单前需要核对交接清单。"}]},
+    {"name": "Cedar", "documents": [{"filename": "cedar.md", "content": "# Cedar 审计巡检\n\nCedar 的审计巡检记录包括巡检日期和工程师姓名。"}]},
+    {"name": "Delta", "documents": [{"filename": "delta.md", "content": "# Delta 调度\n\nDelta 服务按队列优先级调度任务，监控页面展示等待情况。"}]},
+    {"name": "Ember", "documents": [{"filename": "ember.md", "content": "# Ember 校验\n\nEmber 服务会检查批次完整性，并在失败后登记原因。"}]},
+    {"name": "Fjord", "documents": [{"filename": "fjord.md", "content": "# Fjord 交接\n\nFjord 的日常交接记录包括告警摘要和升级联系人。"}]},
+    {"name": "Glacier", "documents": [{"filename": "glacier.md", "content": "# Glacier 发布\n\nGlacier 的发布记录存放在值班台账。复核台账后才能关闭工单。"}]},
+    {"name": "Harbor", "documents": [{"filename": "harbor.md", "content": "# Harbor 巡检\n\nHarbor 的巡检从核对健康探针开始，随后检查监控图表。"}]}
+  ],
+  "cases": [
+    {
+      "id": "single_multi_part",
+      "primary_knowledge_base": "Atlas",
+      "knowledge_bases": ["Atlas"],
+      "top_k": 2,
+      "rerank": false,
+      "query": "Atlas A17 的主备切换时限是多少秒？Vega V42 在每周哪天发布？",
+      "parts": [
+        {"label": "主备切换时限", "evidence": {"knowledge_base": "Atlas", "filename": "atlas-cutover.md", "quote": "主备切换时限是 45 秒"}},
+        {"label": "发布日", "evidence": {"knowledge_base": "Atlas", "filename": "vega-release.md", "quote": "Vega V42 每周四发布"}}
+      ]
+    },
+    {
+      "id": "eight_library_competition",
+      "primary_knowledge_base": "Atlas",
+      "knowledge_bases": ["Atlas", "Boreal", "Cedar", "Delta", "Ember", "Fjord", "Glacier", "Harbor"],
+      "top_k": 8,
+      "rerank": false,
+      "query": "Atlas A17 多久完成主备切换？Orion O91 的审计日志保留多少天？",
+      "parts": [
+        {"label": "主备切换时限", "evidence": {"knowledge_base": "Atlas", "filename": "atlas-cutover.md", "quote": "主备切换时限是 45 秒"}},
+        {"label": "日志保留周期", "evidence": {"knowledge_base": "Atlas", "filename": "orion-audit.md", "quote": "审计日志保存 90 天"}}
+      ]
+    },
+    {
+      "id": "long_three_parts",
+      "primary_knowledge_base": "Atlas",
+      "knowledge_bases": ["Atlas"],
+      "top_k": 3,
+      "rerank": false,
+      "query": "我们准备把不同团队的轮班记录汇总成一次桌面演练。这段背景里的 Telemetry Sketch 只是演练草稿名称。我们希望交给主持人的材料能够逐项定位，值班同学读完之后可以拿着资料与自己的记录核对。在本次演练开始前，小组已经讨论了记录方式、讨论顺序、现场抄写纸张数量和复盘分工，也整理了各部门在会前发来的普通建议。场地安排仍然与之前的内部例会一致，参加人员在开始后按座位轮流发言，最后由记录员汇总。演练记录只用于团队讨论和流程学习。文档仍按原来录入时的顺序保存，主持人计划把查到的内容贴到交接单对应位置，再把同事口头补充的建议另外记到讨论页里。交接单上已经预留了几个输入框和一个供事后修改的日期区域，足够容纳这一轮需要核对的内容。各小组暂时沿用当前的考勤方式，主持人会在入场前分发纸质提纲，现场还准备了备用笔和空白便笺供记录员使用。预演阶段主要确认分工是否清楚，并检查记录模板能否在普通电脑上打开。有人会在演练结束时根据桌面讨论填写备忘录。在之后的例会上，主持人会投影空白模板并按顺序朗读标题，让不同成员从原始记录中交叉校验填写内容。演练首页会公布会议时间，参与者可以通过团队日历查看下一次讨论安排。记录完成后再统一归档，留出的其余展示页用于后续培训和小组交流。请根据知识库资料回答下列三项：\nAtlas A17 切换最多要用多少秒\nVega V42 每周几安排发布\nOrion O91 审计日志留存多久？",
+      "parts": [
+        {"label": "主备切换时限", "evidence": {"knowledge_base": "Atlas", "filename": "atlas-cutover.md", "quote": "主备切换时限是 45 秒"}},
+        {"label": "发布日", "evidence": {"knowledge_base": "Atlas", "filename": "vega-release.md", "quote": "Vega V42 每周四发布"}},
+        {"label": "日志保留周期", "evidence": {"knowledge_base": "Atlas", "filename": "orion-audit.md", "quote": "审计日志保存 90 天"}}
+      ]
+    },
+    {
+      "id": "mixed_name_and_number",
+      "primary_knowledge_base": "Atlas",
+      "knowledge_bases": ["Atlas"],
+      "top_k": 2,
+      "rerank": false,
+      "query": "请问 Atlas R-17 的 sandbox（沙箱）审批编号是什么？",
+      "parts": [
+        {"label": "Sandbox 审批编号", "evidence": {"knowledge_base": "Atlas", "filename": "sandbox-r17.md", "quote": "sandbox 审批编号是 SB-204"}}
+      ]
+    },
+    {
+      "id": "missing_evidence",
+      "primary_knowledge_base": "Atlas",
+      "knowledge_bases": ["Atlas"],
+      "top_k": 2,
+      "rerank": false,
+      "query": "Nova-Q9 备份设备使用的机柜编号是什么？",
+      "parts": [{"label": "机柜编号", "evidence": null}]
+    }
+  ]
+}
