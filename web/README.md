@@ -4,7 +4,7 @@ Vue 3 + TypeScript + Vite。[Compose 启动与迁移说明](../README.md#docker-
 
 ## 快速开始
 
-本地开发时，先启动 [ai-service](../README.md)。
+本地开发时，先直启后端，再启动 Vite。 [本机后端与前端](../README.md#本机后端与前端)
 
 ```bash
 npm ci
@@ -24,7 +24,7 @@ npm run typecheck
 
 | 变量 | 说明 | 仓库当前默认 |
 |------|------|----------------|
-| `VITE_API_TARGET` | 启动 Vite 时设置的代理目标 | `http://127.0.0.1:8084` |
+| `VITE_API_TARGET` | Vite 开发代理的本机后端地址 | `http://127.0.0.1:8084` |
 | `VITE_USE_MOCK` | `true` 时用本地假数据 | `false` |
 
 浏览器通过同源 `/api/...` 访问后端。Vite 将 API 请求和 `/health/ready` 转发到同一个代理目标。Compose 镜像使用真实 API，Nginx 将两者转发到容器网络中的 `ai-service:8084`。
@@ -41,7 +41,7 @@ npm run typecheck
 - `GET/POST /api/v1/knowledge/bases`
 - `GET/PATCH/DELETE /api/v1/knowledge/bases/{id}`
 
-完整表见仓库根目录 [README.md](../README.md) 的 API 概览，或运行中的 `http://localhost:8084/docs`。
+完整列表见仓库的 API 约定。本机直启后端时可打开 FastAPI 的接口文档。 [API 约定](../README.md#api-约定) · [本机后端接口文档](http://127.0.0.1:8084/docs)
 
 ## 页面
 

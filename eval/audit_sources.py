@@ -7,7 +7,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from run_eval import http_json, login, write_results
+from run_eval import http_json, login, require_eval_password, write_results
 
 
 def audit(payload: dict, token: str) -> dict:
@@ -62,7 +62,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.out.exists():
         raise SystemExit(f"refusing to overwrite source audit: {args.out}")
-    result = audit(json.loads(args.results.read_text(encoding="utf-8")), login())
+    password = require_eval_password()
+    result = audit(json.loads(args.results.read_text(encoding="utf-8")), login(password))
     write_results(args.out, result)
     print(json.dumps({"checks": len(result["checks"]),
                       "all_kb_sources_match": result["all_kb_sources_match"]}))

@@ -6,18 +6,23 @@
 
 ## 运行
 
-从仓库根目录执行，后端需已就绪；Python 环境与依赖只使用 uv：
+从仓库根目录执行离线单测。新检出可直接使用公开分项题集做演示。`golden_set.json`、`last_run.json` 和历史联网页题集是本地评测输入，使用历史命令前需准备对应文件。 [公开分项题集](part_coverage_cases.json)
 
 ```bash
 uv sync --project ai-service --locked --extra dev
 uv run --project ai-service --no-sync python -m unittest discover -s ai-service/tests
 uv run --project ai-service --no-sync python -m unittest discover -s eval
+```
+
+在线评测前先启动服务，并在当前终端设置 `EVAL_PASSWORD`。`EVAL_USERNAME` 默认是 `admin`，应按实际评测账号设置；密码缺失、为空或只含空白时，脚本在登录前退出。`--help`、模块导入和 `--rescore` 可在无凭据的环境使用。历史题集实测命令如下。
+
+```bash
 uv run --project ai-service --no-sync python eval/run_eval.py --out eval/phase-6-final-golden-results.json
 uv run --project ai-service --no-sync python eval/run_eval.py --dataset eval/web_scenarios.json --out eval/phase-6-final-web-results.json
 uv run --project ai-service --no-sync python eval/run_eval.py --dataset eval/cross_source_scenarios.json --out eval/phase-6-cross-source-results.json
 ```
 
-设置 `EVAL_USERNAME`、`EVAL_PASSWORD` 可更换本机评测账号；默认用户名为 `admin`。`EVAL_BASE_URL` 默认为 Compose 的 `web` 入口 `http://127.0.0.1:8085`，`EVAL_SLEEP_S` 为题间等待秒数。脚本不重试失败请求，不自动切换供应商；凭据或额度失败会停止整轮，避免继续消耗。
+`EVAL_BASE_URL` 默认为 Compose 的 `web` 入口 `http://127.0.0.1:8085`。本机直启后端时可显式设置为 `http://127.0.0.1:8084`，`/docs` 是本机直启后端的接口文档入口。`EVAL_SLEEP_S` 为题间等待秒数。凭据或额度失败会停止整轮。
 
 ### 首查分项覆盖回放
 
@@ -68,14 +73,14 @@ uv run --project ai-service --no-sync python eval/run_eval.py --rescore --out ev
 对旧结果显式应用当前补齐的标准，使用只读离线对照脚本，输出文件必须不存在：
 
 ```bash
-uv run --project ai-service --no-sync python eval/review_keywords.py --results eval/last_run.json eval/phase-6-golden-results.json eval/phase-6-final-golden-results.json --out docs/implementation/evidence/keyword-review-new.json
+uv run --project ai-service --no-sync python eval/review_keywords.py --results eval/last_run.json eval/phase-6-golden-results.json eval/phase-6-final-golden-results.json --out eval/keyword-review-new.json
 ```
 
 脚本不登录、不检索、不调用模型，不改原始结果和快照；有快照时只允许题集的 `keyword_aliases` 改变，所有非关键词评分须与保存记录一致。旧历史没有快照，只比较关键词，不推造新版执行状态或证据。
 
 90 道可答题的 130 个原要点已补充 536 条等价表达。历史按当前同一规则为 94.44%，最终轮仍为 50.00%；最终轮新增词面命中的两题均预算停止。若进一步要求正常 `completed`，最终轮为 43/90（47.78%），原 50% 口径另计了两道含关键词的资料不足答案。历史没有完成状态，不能计算该口径。
 
-原始目标 91.11% 和原始实测数值保留为归档对照；补词后的同规则历史对照是 94.44%，新的完整黄金题集实测会以当前标准重算历史关键词门槛，并另存原历史摘要；不得继续用旧的较低目标声称质量恢复。启发式幻觉率保持原判断。完整差异、失败分布和验证见 [关键词复评](../docs/implementation/keyword-scoring-review.md)。
+原始目标 91.11% 和原始实测数值保留为归档对照；补词后的同规则历史对照是 94.44%，新的完整黄金题集实测会以当前标准重算历史关键词门槛，并另存原历史摘要；不得继续用旧的较低目标声称质量恢复。启发式幻觉率保持原判断。差异和失败分布可用本节的脚本从本地结果复算。 [关键词复评脚本](review_keywords.py)
 
 ## 指标与门槛
 
@@ -103,19 +108,19 @@ uv run --project ai-service --no-sync python eval/review_keywords.py --results e
 - `phase-6-final-golden-results.json`、`phase-6-final-web-results.json`：修正后验收记录。
 - `phase-6-source-audit.json`、`phase-6-final-source-audit.json`：知识库版本与片段核对。
 - `phase-6-diagnostic-results.json`、`phase-6-diagnostic-after.json`：限定题目排查，不作为完整题集的替代。
-- 最终数值、人工抽查和已知限制见 [第六阶段记录](../docs/implementation/phase-6-report.md)。
+- 证据、用量和门槛的计算口径见 [运行指标](run_metrics.py)。当前公开演示的实测对照见 [项目演示](../DEMO.md#前后对照)。
 
 ## 问答质量优化对照
 
 原始 `phase-6-final-golden-results.json` 不覆盖。实现优化后另存完整 100 题至 `rag-quality-optimized-golden-results.json`，使用同一补词标准和原幻觉规则复算：
 
 ```bash
-uv run --project ai-service --no-sync python eval/compare_quality.py --before eval/phase-6-final-golden-results.json --after eval/rag-quality-optimized-golden-results.json --out docs/implementation/evidence/rag-quality-comparison-new.json
+uv run --project ai-service --no-sync python eval/compare_quality.py --before eval/phase-6-final-golden-results.json --after eval/rag-quality-optimized-golden-results.json --out eval/rag-quality-comparison-new.json
 ```
 
 输出文件必须不存在。脚本逐题校验请求、授权范围、运行上限及实际模型一致，除关键词匹配外的所有原始评分字段须保持一致。前后结果不重新调用模型、不覆盖快照。
 
-本轮正确率 50.00% → 65.56%，正常完成且命中全部要点 47.78% → 65.56%，自动幻觉疑点率 9.59% → 1.33%，拒答正确率 30% → 100%。仍有 17 次预算停止和 9 次无效格式，质量门槛未通过；联网和跨库补充场景也单独保留失败。完整原因、参考项目、用量、退步题目与语义核查见 [质量优化报告](../docs/implementation/rag-quality-optimization-report.md)。
+本轮正确率 50.00% → 65.56%，正常完成且命中全部要点 47.78% → 65.56%，自动幻觉疑点率 9.59% → 1.33%，拒答正确率 30% → 100%。仍有 17 次预算停止和 9 次无效格式，质量门槛未通过；联网和跨库补充场景也单独保留失败。用量、退步题目和自动检查可对本地结果复算。 [质量对照脚本](compare_quality.py)
 
 ## 问答质量整改第 1 阶段：预算与终态协议 v5
 
@@ -132,7 +137,7 @@ uv run --project ai-service --no-sync python eval/compare_quality.py --before ev
 ```bash
 uv run --project ai-service --no-sync python eval/run_eval.py --ids A09 A13 A20 A21 A25 D09 A15 A16 A22 B06 B12 B14 C08 C09 D08 E15 F03 --out eval/rag-quality-phase-1-budget-results.json
 uv run --project ai-service --no-sync python eval/run_eval.py --out eval/rag-quality-phase-1-golden-results.json
-uv run --project ai-service --no-sync python eval/compare_quality.py --before eval/rag-quality-optimized-golden-results.json --after eval/rag-quality-phase-1-golden-results.json --out docs/implementation/evidence/rag-quality-phase-1-comparison.json
+uv run --project ai-service --no-sync python eval/compare_quality.py --before eval/rag-quality-optimized-golden-results.json --after eval/rag-quality-phase-1-golden-results.json --out eval/rag-quality-phase-1-comparison.json
 ```
 
 `--ids` 只筛选本轮实测题号，保留原题集、题干、评分和授权范围，结果标记 `selected_ids`；小样本不能替代完整题集。对照要求题集（含等价表达）、请求、范围、限制和模型一致。旧答案的终态重分类仅另列分析，不修改历史快照，也不等同新运行成功。
@@ -151,7 +156,7 @@ uv run --project ai-service --no-sync python eval/compare_quality.py --before ev
 uv run --project ai-service --no-sync python eval/run_eval.py --ids A18 A22 B04 G01 --out eval/rag-quality-phase-2-selected-results.json
 ```
 
-放宽前的第 2 阶段测试覆盖 5 道不同问题、7 次运行，分清初轮和最终实现。放宽前的最终 A22 正常完成；当时 W02 即使请求严格工具模式仍生成 37 字符关键词，被 32 字符的本地限制拒绝。放宽至 64 字符后的独立结果见[长度调整记录](../docs/implementation/rag-quality-phase-2-keyword-limit-report.md)。单题子集未覆盖的基线指标可能仍显示未满足；保留原始摘要，不为小样本改分或将其当作完整质量评估。结果、服务能力缺口与检查详见[第 2 阶段实施记录](../docs/implementation/rag-quality-phase-2-report.md)。
+放宽前的第 2 阶段测试覆盖 5 道不同问题、7 次运行，分清初轮和最终实现。放宽前的最终 A22 正常完成；当时 W02 即使请求严格工具模式仍生成 37 字符关键词，被 32 字符的本地限制拒绝，随后上限调为 64 字符做了独立复测。单题子集未覆盖的基线指标可能仍显示未满足；保留原始摘要，不为小样本改分或将其当作完整质量评估。 [现行工具参数](../ai-service/internal/biz/tools.py) · [工具探索与最终生成](../ai-service/internal/biz/rag.py)
 
 ## 问答质量整改第 3 阶段：联网诊断
 
@@ -159,7 +164,7 @@ uv run --project ai-service --no-sync python eval/run_eval.py --ids A18 A22 B04 
 
 默认时限为供应商提取 15 秒、客户端阶段及请求总时限 20 秒、工具 30 秒、单题 120 秒；外层可能按单题剩余时间提前终止，记录具体超时层级。无自动重试、直接抓取或供应商切换。
 
-本次按用户要求只运行 W01—W04 四题各一次，结果另存 `rag-quality-phase-3-web-results.json`。W01 正文取得但 COPY 代码参数缺失；W02 选择未授权网址；W03 正文读取成功后生成超长关键词；W04 正确说明资料不足。阶段验收未通过，自动 completed 不能替代正文支撑核对。改动、有限探针及逐题复核见[第 3 阶段实施记录](../docs/implementation/rag-quality-phase-3-report.md)。
+本次按用户要求只运行 W01—W04 四题各一次，结果另存 `rag-quality-phase-3-web-results.json`。W01 正文取得但 COPY 代码参数缺失；W02 选择未授权网址；W03 正文读取成功后生成超长关键词；W04 正确说明资料不足。阶段验收未通过，自动 completed 不能替代正文支撑核对。 [网页来源权限与校验](../ai-service/internal/biz/web_access.py)
 
 ## 网页取证修复顺序 2：历史工具契约
 
@@ -179,7 +184,7 @@ uv run --project ai-service --no-sync python eval/run_eval.py --ids A18 A22 B04 
 
 代码须在该事实自己的非摘要摘录中原样出现；answered 的每条事实均不能以搜索摘要替代正文。任何条目校验失败都不发布整份答案，不修复格式或自动重答。快照保留原始最终 JSON、规范事实及摘录的送模内容相对范围；`answer_validated` 记录原文绑定通过，但 `semantic_support` 仍为 `not_evaluated`。原样摘录、引用身份和来源数量正确并不证明自然语言结论得到语义蕴含，现有关键词/重合率也不能充当语义门禁。外部 API/SSE 继续返回程序渲染的 Markdown `answer`，工具契约仍为 2；历史结果保持原样。
 
-本次只做必要诊断、确定性集成及公开端点探针；未执行四题完整问答。模拟流程通过，真实 Tavily 搜索与 Docker 页面读取在 TLS 阶段失败，原结果保留。现有只读工具有一项旧 `urls` 参数断言失败，未修改测试。结果和边界见[顺序 2 实施记录](../docs/implementation/web-reader-step-2-report.md)。
+本次只做必要诊断、确定性集成及公开端点探针；未执行四题完整问答。模拟流程通过，真实 Tavily 搜索与 Docker 页面读取在 TLS 阶段失败，原结果保留。现有只读工具有一项旧 `urls` 参数断言失败，未修改测试。 [网页证据快照核验](evidence_metrics.py)
 
 ## 当前 Token 预算与计量契约
 

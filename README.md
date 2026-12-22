@@ -14,11 +14,10 @@ Python FastAPI + Vue 3 个人知识库。后端在一次有预算的运行中选
 
 ## 配置
 
-复制模板，分别供 Compose 和本机运行读取；不要覆盖已有密钥文件：
+从项目根目录复制环境变量模板。Compose 读取根目录 `.env`，本机直启后端读取 `ai-service/.env`。
 
 ```powershell
-Copy-Item ai-service/.env.example .env
-Copy-Item ai-service/.env.example ai-service/.env
+if (-not (Test-Path -LiteralPath .env)) { Copy-Item ai-service/.env.example .env }
 ```
 
 首次登录后，从右上角账号菜单进入「模型设置」，填写聊天、Embedding 和可选的 Rerank 配置。每个账号仅使用自己的配置。API Key 加密保存在数据库中，解密密钥保存在上传卷的 `.model-settings.key`，备份数据库时同时保留上传卷。
@@ -33,7 +32,7 @@ Copy-Item ai-service/.env.example ai-service/.env
 
 ## Docker 运行与显式迁移
 
-使用 Docker Compose V2，在项目根目录执行命令。先按上文填写根目录 `.env`，包括 `POSTGRES_PASSWORD`。Compose 提供前端、FastAPI、PostgreSQL 和 Redis。前端镜像构建时执行 `npm ci` 与 `npm run build`，运行时由 Nginx 提供页面并把同源 `/api` 转发给后端。流式问答事件收到后立即转发。
+用 Git 克隆项目，让 `.gitattributes` 保留固定 tokenizer 资源的原始行尾。使用 Docker Compose V2，在项目根目录执行命令。先按上文填写根目录 `.env`，包括 `POSTGRES_PASSWORD`。Compose 提供前端、FastAPI、PostgreSQL 和 Redis。前端镜像构建时执行 `npm ci` 与 `npm run build`，运行时由 Nginx 提供页面并把同源 `/api` 转发给后端。流式问答事件收到后立即转发。
 
 宿主机通过 `web` 访问页面与 API。FastAPI、PostgreSQL 和 Redis 使用容器网络。Redis 使用 `noeviction`，达到 256 MB 内存上限时会拒绝需要增加内存的写入，保留未过期的会话和限流记录。详见 [Redis 淘汰策略](https://redis.io/docs/latest/develop/reference/eviction/)。
 
@@ -53,7 +52,15 @@ docker compose -f deployments/docker/docker-compose.yaml --env-file .env run --r
 docker compose -f deployments/docker/docker-compose.yaml --env-file .env up -d --wait ai-service web
 ```
 
-打开 [知识库前端](http://127.0.0.1:8085)。新账号登录后，在知识库页点击「新建知识库」创建第一个库。可在根目录 `.env` 用 `WEB_PORT` 切换宿主机端口，用 `WEB_BIND_HOST` 设置监听地址。默认是 `127.0.0.1:8085`。
+打开 [知识库前端](http://127.0.0.1:8085)。可在根目录 `.env` 用 `WEB_PORT` 切换宿主机端口，用 `WEB_BIND_HOST` 设置监听地址。默认是 `127.0.0.1:8085`。
+
+### 第一次提问
+
+1. 注册并登录，在右上角账号菜单的「模型设置」保存 Chat 和 Embedding 配置。
+2. 打开「知识库」，点击「新建知识库」。进入该库后上传 Markdown、TXT 或 PDF，等待文档显示「已入库」。
+3. 回到问答首页，选择刚建的库，输入文档能回答的问题。在来源面板选择对应的编号，核对引用片段，并用「打开原文分块」查看文档原文。
+
+用公开资料复现、查看八库对照和验收命令见 [项目演示](DEMO.md)。
 
 ### 迁移已有账号的模型配置
 
@@ -67,7 +74,7 @@ docker compose -f deployments/docker/docker-compose.yaml --env-file .env up -d -
 docker compose -f deployments/docker/docker-compose.yaml --env-file .env up -d --build --wait ai-service web
 ```
 
-数据库结构更新时，先按[备份与恢复说明](docs/preparation/preparation-report.md)备份数据库和上传文件。构建新版镜像后停止前端和后端，等待 PostgreSQL 与 Redis 就绪，再从新版 AI 服务镜像执行迁移。迁移成功后启动服务：
+数据库结构更新前先备份数据库和上传卷。构建新版镜像后停止前端和后端，等待 PostgreSQL 与 Redis 就绪，再从新版 AI 服务镜像执行迁移。迁移成功后启动服务。 [备份与恢复](DEMO.md#备份与恢复)
 
 ```bash
 docker compose -f deployments/docker/docker-compose.yaml --env-file .env build ai-service web
@@ -90,7 +97,7 @@ curl -fsS http://127.0.0.1:8085/health/ready
 
 ## 本机后端与前端
 
-Python 环境和依赖统一由 uv 管理。本机直启后端时，配置本机可访问的数据库、Redis 和上传目录。后端默认监听 `8084`，可打开[接口文档](http://127.0.0.1:8084/docs)。
+Python 环境和依赖统一由 uv 管理。本机直启后端时，复制 `ai-service/.env.example` 到 `ai-service/.env`，配置本机可访问的数据库、Redis 和上传目录。后端默认监听 `8084`，接口文档在本机直启后端时访问。 [本机后端接口文档](http://127.0.0.1:8084/docs)
 
 ```bash
 cd ai-service
@@ -107,7 +114,7 @@ npm ci
 npm run dev
 ```
 
-打开 [localhost:5173](http://localhost:5173)，注册或登录。访问 [后端就绪检查](http://localhost:5173/health/ready) 可确认开发代理已连到后端。前端构建执行 `npm run build`，包括 Vue/TypeScript 检查。更多交互说明见 [前端说明](web/README.md)。
+Vite 默认把 `/api` 和 `/health/ready` 转发到本机 `127.0.0.1:8084`，可用 `VITE_API_TARGET` 修改。前端构建执行 `npm run build`，包含 Vue/TypeScript 检查。 [开发前端](http://localhost:5173) · [代理就绪检查](http://localhost:5173/health/ready) · [前端说明](web/README.md)
 
 ## API 约定
 
@@ -138,12 +145,18 @@ npm run dev
 
 ## 项目记录
 
-- [分阶段重构计划](docs/plans/agentic-rag-refactoring-plan.md)
+- [分阶段交付记录](DEMO.md#分阶段交付)
 - [评测说明](eval/README.md)
 - [术语表](GLOSSARY.md)
-- [只读工具问答设计](docs/adr/0002-bounded-read-only-question-answering.md)
+- [只读工具问答设计](DEMO.md#只读工具问答设计)
 
 提交和推送由用户决定。
+
+### 已知局限
+
+- 前端退出只清除浏览器登录状态，服务端已签发的令牌仍按原有效期生效。
+- BM25 索引与库级锁作用于单个后端进程，Compose 的后端使用一个 worker。
+- Uvicorn 未配置信任容器内的 Nginx 转发地址时，未登录请求可能按 Nginx 的 IP 共用限流桶。已登录请求按账号限流。
 
 ### 问答 Token 预算
 

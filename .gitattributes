@@ -1,0 +1,5 @@
+# The tokenizer manifest validates the exact bytes of these resources.
+/ai-service/resources/qwen38-flash/LICENSE text eol=crlf
+/ai-service/resources/qwen38-flash/chat_template.jinja text eol=lf
+/ai-service/resources/qwen38-flash/tokenizer.json text eol=lf
+/ai-service/resources/qwen38-flash/tokenizer_config.json text eol=lf

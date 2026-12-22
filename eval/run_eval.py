@@ -1,4 +1,4 @@
-"""Run golden_set.json against a live ai-service. Writes eval/last_run.json."""
+"""Run a live evaluation or rescore a saved evidence snapshot offline."""
 from __future__ import annotations
 
 import argparse
@@ -23,7 +23,6 @@ OUT = ROOT / "phase-6-golden-results.json"
 LOCK = ROOT / ".run_eval.lock"
 BASE = os.environ.get("EVAL_BASE_URL", "http://127.0.0.1:8085")
 USERNAME = os.environ.get("EVAL_USERNAME", "admin")
-PASSWORD = os.environ.get("EVAL_PASSWORD", "Admin@1234")
 SLEEP_S = float(os.environ.get("EVAL_SLEEP_S", "3.0"))
 
 
@@ -93,8 +92,15 @@ def http_json(method: str, path: str, token: str | None = None, body: dict | Non
         raise RuntimeError(f"{method} {path} -> {exc.code} {payload[:400]!r}") from exc
 
 
-def login() -> str:
-    data = http_json("POST", "/api/v1/users/login", body={"username": USERNAME, "password": PASSWORD}, timeout=20)
+def require_eval_password() -> str:
+    password = os.environ.get("EVAL_PASSWORD")
+    if not password or not password.strip():
+        raise SystemExit("Set EVAL_PASSWORD to a non-empty password before running online evaluation.")
+    return password
+
+
+def login(password: str) -> str:
+    data = http_json("POST", "/api/v1/users/login", body={"username": USERNAME, "password": password}, timeout=20)
     return data["access_token"]
 
 
@@ -282,6 +288,7 @@ def main() -> None:
             write_results(args.out, payload)
             print(json.dumps(payload["summary"], ensure_ascii=False, indent=2))
             return
+        password = require_eval_password()
         if args.out.exists():
             raise SystemExit(f"refusing to overwrite existing results: {args.out}")
         golden = json.loads(args.dataset.read_text(encoding="utf-8"))
@@ -296,7 +303,7 @@ def main() -> None:
         for item in items:
             keyword_matches("", item)
         baseline_scores = score_keyword_baseline(baseline, golden["items"]) if args.dataset.resolve() == GOLDEN.resolve() else {}
-        token = login()
+        token = login(password)
         kbs = http_json("GET", "/api/v1/knowledge/bases", token)["knowledge_bases"]
         uploaded = {}
         for kb in kbs:
