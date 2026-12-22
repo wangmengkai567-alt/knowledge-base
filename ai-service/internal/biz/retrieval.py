@@ -93,9 +93,10 @@ class RetrievalBiz:
         """问答和只读工具共用跨库协调；任何分支失败都停止其余分支。"""
         if rerank is True and not self._rerank_enabled:
             raise RAGError(reason="RERANK_UNAVAILABLE", message="当前问答服务未启用重排")
+        use_rerank = self._rerank_enabled if rerank is None else rerank
         hits = await self._retrieve_from_bases(
             query, knowledge_base_ids, top_k,
-            rerank=self._rerank_enabled if rerank is None else rerank,
+            rerank=use_rerank,
             apply_threshold=True, dedupe_by_document=False, prioritize_parts=prioritize_parts,
         )
         # 只有同类型、同计算方式的分数可跨库比较，不能直接混排余弦分与 RRF 分。
@@ -116,7 +117,23 @@ class RetrievalBiz:
                 rest.append(hit)
             seen_kbs.add(hit.knowledge_base_id)
             seen_docs.add(key)
-        return [*by_kb, *by_doc, *rest][:top_k]
+        focused: list[RetrievalResult] = []
+        if not use_rerank and len(by_kb) > 1:
+            # 保留每个分项在授权库范围内最强的两个语义证据，再按通用分数填余量。
+            by_part: dict[int, list[tuple[float, RetrievalResult]]] = {}
+            for hit in hits:
+                for part, score in hit.focused_scores.items():
+                    by_part.setdefault(part, []).append((score, hit))
+            for candidates in by_part.values():
+                candidates.sort(key=lambda candidate: candidate[0], reverse=True)
+            for rank in zip_longest(*(candidates[:2] for _, candidates in sorted(by_part.items()))):
+                focused.extend(candidate[1] for candidate in rank if candidate is not None)
+        selected: dict[int, RetrievalResult] = {}
+        for hit in [*by_kb, *focused, *by_doc, *rest]:
+            selected.setdefault(hit.chunk_id, hit)
+            if len(selected) == top_k:
+                break
+        return list(selected.values())
 
     async def retrieve(
         self,
@@ -159,6 +176,7 @@ class RetrievalBiz:
             logger.warning("empty_query_skip_retrieval")
             return []
 
+        preserve_part_coverage = prioritize_parts and not rerank and len(set(knowledge_base_ids)) > 1
         plan = plan_query(
             query,
             expand=self._query_expand_enabled,
@@ -186,6 +204,7 @@ class RetrievalBiz:
             return await self._collect_candidates(
                 plan, vectors, knowledge_base_id, document_ids, top_k,
                 dedupe_by_document=dedupe_by_document,
+                preserve_part_coverage=preserve_part_coverage,
             )
 
         tasks = [asyncio.create_task(retrieve_base(kid)) for kid in dict.fromkeys(knowledge_base_ids)]
@@ -225,6 +244,7 @@ class RetrievalBiz:
         top_k: int,
         *,
         dedupe_by_document: bool,
+        preserve_part_coverage: bool,
     ) -> list[RetrievalResult]:
         # 根据查询计划执行检索，返回分块 ID 和各路检索分数。
         with measure_latency("recall"):
@@ -234,6 +254,7 @@ class RetrievalBiz:
                 top_k=top_k,
                 filter_metadata={"knowledge_base_id": knowledge_base_id},
                 document_ids=document_ids,
+                preserve_part_coverage=preserve_part_coverage,
             )
 
         if not raw_results:
@@ -275,6 +296,7 @@ class RetrievalBiz:
                 score_type=raw.score_type,
                 score_method=raw.score_method,
                 scores=raw.scores,
+                focused_scores=raw.focused_scores,
                 chunk_content=chunk.content,
                 chunk_position=chunk.position,
                 document_id=doc.id,
@@ -305,6 +327,8 @@ class RetrievalBiz:
         top_k: int,
         filter_metadata: dict,
         document_ids: list[int],
+        *,
+        preserve_part_coverage: bool,
     ) -> list[RetrievedChunk]:
         """用查询变体的向量并行检索，再用 RRF 融合。"""
         if len(vectors) != len(plan.embed_texts):
@@ -347,13 +371,24 @@ class RetrievalBiz:
                     SourceScore(score.kind, score.value, f"query[{index}]:{score.method}")
                     for score in item.scores
                 )
+        focused_scores: dict[int, dict[int, float]] = {}
         if plan.focused_variants and fused:
-            # 同一分项的首条命中先进入候选，避免融合后只剩对所有分项都泛相关的片段。
             scores = dict(fused)
-            first_hits = [ranked[0].chunk_id for text, ranked in zip(plan.variants, ranked_lists, strict=True)
-                          if ranked and text in plan.focused_variants]
+            first_hits = []
+            for index, (text, ranked) in enumerate(zip(plan.variants, ranked_lists, strict=True)):
+                if not ranked or text not in plan.focused_variants:
+                    continue
+                first_hits.append(ranked[0].chunk_id)
+                if not preserve_part_coverage:
+                    continue
+                semantic = sorted(
+                    ((score.value, item.chunk_id) for item in ranked for score in item.scores if score.kind == "vector"),
+                    reverse=True,
+                )
+                for similarity, chunk_id in semantic[:2]:
+                    focused_scores.setdefault(chunk_id, {})[index] = similarity
             fused = [(chunk_id, scores[chunk_id])
-                     for chunk_id in dict.fromkeys([fused[0][0], *first_hits, *scores])]
+                     for chunk_id in dict.fromkeys([fused[0][0], *focused_scores, *first_hits, *scores])]
         return [RetrievedChunk(cid, score, "rrf", method,
-                               [*traces[cid], SourceScore("rrf", score, method)])
+                               [*traces[cid], SourceScore("rrf", score, method)], focused_scores.get(cid, {}))
                 for cid, score in fused]

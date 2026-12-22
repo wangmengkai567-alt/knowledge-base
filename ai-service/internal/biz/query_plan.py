@@ -8,6 +8,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from internal.biz.constants import KNOWLEDGE_SEARCH_SUBQUERY_CHAR_LIMIT
+
 # 英文和数字查询词的提取规则。
 _EN_WORD = re.compile(r"[a-zA-Z0-9]+")
 # 中文查询片段的提取规则。
@@ -209,9 +211,16 @@ def plan_query(
 
     english_core = _to_english_terms(core)
     parts = question_parts(normalized) if prioritize_parts else []
-    # 省略主题的子问题沿用原问题中的英文术语；原问题仍独立参与召回。
-    terms = query_english_terms(normalized)
-    focus = [_join_unique(part, terms) for part in parts] if len(parts) > 1 else []
+    questions = re.findall(r"([^；;？?。\n]+)[？?]", normalized) if prioritize_parts else []
+    if questions and len(normalized) > KNOWLEDGE_SEARCH_SUBQUERY_CHAR_LIMIT:
+        # 长问题用一个短变体覆盖显式问句，完整背景仍在原查询中。
+        parts.insert(0, "；".join(question.strip() for question in questions))
+    # 多个独立问句优先检索各自的术语，避免把其他分项的术语混入本条查询。
+    if len(questions) > 1 and len(normalized) <= KNOWLEDGE_SEARCH_SUBQUERY_CHAR_LIMIT:
+        focus = [question.strip() for question in questions]
+    else:
+        terms = query_english_terms(normalized)
+        focus = [_join_unique(part, terms) for part in parts] if len(parts) > 1 else []
     variants = [normalized]
     if expand:
         variants = list(dict.fromkeys([normalized, *focus, english_core, core, lexical]))[:max(1, max_variants)]

@@ -7,13 +7,14 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.openapi.schemas.retrieval import RetrievalResultDTO, SourceScoreDTO
+from internal.biz.constants import RAG_QUERY_CHAR_LIMIT
 
 
 # 校验前端发来的问答请求，并限定本次可使用的知识库和联网能力。
 class RAGQueryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    query: str = Field(min_length=1, max_length=4000)
+    query: str = Field(min_length=1, max_length=RAG_QUERY_CHAR_LIMIT)
     allow_web: bool = Field(default=False, strict=True, description="用户明确开启后才允许联网")
     rerank: Annotated[bool, Field(strict=True)] | None = Field(
         default=None, description="本次知识库问答是否重排，省略时采用服务配置"

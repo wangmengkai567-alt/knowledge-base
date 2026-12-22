@@ -22,6 +22,7 @@ from pydantic import (
     model_validator,
 )
 
+from internal.biz.constants import KNOWLEDGE_SEARCH_SUBQUERY_CHAR_LIMIT, RAG_QUERY_CHAR_LIMIT
 from internal.biz.materials import AnswerSource, MaterialProcessor, WebSource, pack_sources
 from internal.biz.run_timing import measure_latency
 from internal.biz.tool_types import ToolCall, ToolError, ToolFailure, ToolResult, WebDiagnostic
@@ -52,24 +53,34 @@ class ToolArguments(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
-_KNOWLEDGE_SEARCH_QUERY_LIMIT = 512
-_INITIAL_KNOWLEDGE_SEARCH_ID = "call_program_initial_knowledge_search"
-
-
 # 定义知识库检索工具的输入格式，并在执行前校验模型提交的参数。
 class KnowledgeSearchArguments(ToolArguments):
-    query: str = Field(min_length=1, max_length=_KNOWLEDGE_SEARCH_QUERY_LIMIT, pattern=r"\S", description="知识库检索子问题")
+    query: str = Field(
+        min_length=1, max_length=KNOWLEDGE_SEARCH_SUBQUERY_CHAR_LIMIT, pattern=r"\S", description="知识库检索子问题",
+    )
     # 本次请求的结果数量；执行时还会受会话 search_top_k 上限约束。
     top_k: int = Field(default=5, ge=1, le=10)
 
 
+class InitialKnowledgeSearchArguments(KnowledgeSearchArguments):
+    """程序首查使用完整的用户问题，长度与问答接口一致。"""
+
+    query: str = Field(min_length=1, max_length=RAG_QUERY_CHAR_LIMIT, pattern=r"\S")
+
+
+class InitialKnowledgeSearchCall(ToolCall):
+    """只由程序创建，模型生成的工具调用仍受检索子问题的限制。"""
+
+
 def plan_initial_knowledge_search(query: str, top_k: int, *, allow_web: bool) -> ToolCall | None:
-    """仅知识库且问题能直接作为检索子问题时，预先安排一次搜索。"""
+    """仅知识库问答预先安排一次搜索，长问题保留完整原文。"""
     text = query.strip()
-    if allow_web or not 0 < len(text) <= _KNOWLEDGE_SEARCH_QUERY_LIMIT:
+    if allow_web or not 0 < len(text) <= RAG_QUERY_CHAR_LIMIT:
         return None
-    arguments = KnowledgeSearchArguments(query=text, top_k=top_k)
-    return ToolCall(_INITIAL_KNOWLEDGE_SEARCH_ID, "knowledge_base_search", arguments.model_dump_json())
+    arguments = InitialKnowledgeSearchArguments(query=text, top_k=top_k)
+    return InitialKnowledgeSearchCall(
+        "call_program_initial_knowledge_search", "knowledge_base_search", arguments.model_dump_json(),
+    )
 
 
 # 网页工具通过已登记的编号选择网页，实际网址由服务器查找。
@@ -134,8 +145,9 @@ _DESCRIPTIONS = {
 
 def _parse_arguments(call: ToolCall) -> ToolArguments:
     """Schema 与执行共用参数模型；错误只含位置、类型和长度，不回显参数原文。"""
+    schema = InitialKnowledgeSearchArguments if isinstance(call, InitialKnowledgeSearchCall) else _ARGUMENTS[call.name]
     try:
-        return _ARGUMENTS[call.name].model_validate_json(call.arguments)
+        return schema.model_validate_json(call.arguments)
     except ValidationError as exc:
         details = []
         fields = {"query", "top_k", "max_results", "source_id", "start", "max_tokens", "pattern", "outcome", "citation_ids"}
@@ -320,7 +332,7 @@ class ReadOnlyToolExecutor:
         网页读取按来源编号、字符起点和窗口大小区分；查找按来源编号与查找文本区分。
         结束取证时对引用编号去重、排序，再与 outcome 一起生成键。
         """
-        if call.name not in _ARGUMENTS or len(call.arguments) > 8192:
+        if call.name not in _ARGUMENTS or (len(call.arguments) > 8192 and not isinstance(call, InitialKnowledgeSearchCall)):
             raise ToolError("INVALID_TOOL_ARGUMENTS", "工具名称或参数无效")
         args = _parse_arguments(call)
         if isinstance(args, (KnowledgeSearchArguments, WebSearchArguments)):
@@ -434,7 +446,7 @@ class ReadOnlyToolExecutor:
             or not call.id.strip()
             or not isinstance(call.name, str)
             or not isinstance(call.arguments, str)
-            or len(call.arguments) > 8192
+            or (len(call.arguments) > 8192 and not isinstance(call, InitialKnowledgeSearchCall))
         ):
             raise ToolError("INVALID_TOOL_ARGUMENTS", "工具调用编号或参数长度无效")
         if call.name not in _ARGUMENTS:
@@ -452,7 +464,7 @@ class ReadOnlyToolExecutor:
                 arguments.query, session.scope.knowledge_base_ids,
                 min(arguments.top_k, session.search_top_k),
                 **({"rerank": session.rerank} if session.rerank is not None else {}),
-                **({"prioritize_parts": True} if call.id == _INITIAL_KNOWLEDGE_SEARCH_ID and not session.scope.allow_web else {}),
+                **({"prioritize_parts": True} if isinstance(call, InitialKnowledgeSearchCall) else {}),
             )
             with measure_latency("material_preparation"):
                 sources: list[AnswerSource | WebSource] = list(await self._materials.prepare(hits))

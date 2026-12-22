@@ -147,6 +147,7 @@ def create_app() -> FastAPI:
 
     async def initialize_models() -> None:
         await accounts.initialize()
+        runtime.prepare_default_tokenizer()
         email = settings.model_settings_import_email.strip().lower()
         if email and await accounts.import_legacy(email, lambda: legacy_model_settings(settings)):
             logger.info("legacy_model_settings_imported")

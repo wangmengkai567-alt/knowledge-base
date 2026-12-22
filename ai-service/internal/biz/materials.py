@@ -88,6 +88,7 @@ class MaterialProcessor:
         self._window = context_window
         self._documents = document_repo
         self._chunker = chunker
+        self._layouts: dict[int, tuple[str, list[tuple[int, int]], list[tuple[int, int]]]] = {}
 
     async def prepare(self, hits: list[RetrievalResult]) -> list[AnswerSource]:
         """核验并合并候选原文；工具与完整请求分别用实际发送视图装包。"""
@@ -104,13 +105,19 @@ class MaterialProcessor:
         if document is None or document.parsed_content is None or ingestion_status(document.stages) != "ready":
             raise RAGError(reason="SOURCE_CHANGED", message="检索文档的规范正文不存在或不再就绪")
         chunks = await self._chunk_repo.list_by_document(doc_id)
-        spans = self._chunker.chunk_spans(document.parsed_content)
+        content = document.parsed_content
+        # 只复用相同正文的切片计算，每次仍从数据库读取当前文档和分块核对引用。
+        layout = self._layouts.get(doc_id)
+        if layout is None or layout[0] != content:
+            layout = content, self._chunker.chunk_spans(content), fenced_code_ranges(content)
+            self._layouts[doc_id] = layout
+        _, spans, codes = layout
         if len(chunks) != len(spans) or any(
-            chunk.position != index or chunk.content != document.parsed_content[start:end]
+            chunk.position != index or chunk.content != content[start:end]
             for index, (chunk, (start, end)) in enumerate(zip(chunks, spans, strict=True))
         ):
             raise RAGError(reason="SOURCE_RECHUNK_REQUIRED", message="现有分块不对应当前原文切片策略，请重新分块并建立索引")
-        return document, chunks, spans, fenced_code_ranges(document.parsed_content)
+        return document, chunks, spans, codes
 
     async def validate_sources(self, sources: list[AnswerSource]) -> None:
         """生成前与发布前均核对当前版本和原分块切片，不补原文、不接受新位置。"""

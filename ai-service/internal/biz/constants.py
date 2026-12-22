@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from enum import IntEnum
 
+RAG_QUERY_CHAR_LIMIT = 4000
+KNOWLEDGE_SEARCH_SUBQUERY_CHAR_LIMIT = 512
 
 class UserStatus(IntEnum):
     """用户状态。"""

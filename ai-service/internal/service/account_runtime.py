@@ -136,6 +136,11 @@ class AccountRuntime:
             account, use_rerank=self._config.rag.rerank_enabled,
         ))
 
+    def prepare_default_tokenizer(self) -> None:
+        """服务就绪前加载默认模型的本地分词器，避免首个请求承担初始化开销。"""
+        if self._config.llm.chat_model == "qwen3.8-flash":
+            self._qwen_tokenizer()
+
     def _qwen_tokenizer(self) -> ModelTokenCounter:
         if self._qwen_counter is None:
             config = self._config.token_budget

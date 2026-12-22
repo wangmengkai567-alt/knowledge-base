@@ -127,6 +127,7 @@ class RetrievedChunk:
     score_type: str
     score_method: str
     scores: list[SourceScore] = field(default_factory=list)
+    focused_scores: dict[int, float] = field(default_factory=dict)
 
 
 @dataclass
@@ -148,6 +149,7 @@ class RetrievalResult:
     score_type: str | None = None
     score_method: str | None = None
     scores: list[SourceScore] = field(default_factory=list)
+    focused_scores: dict[int, float] = field(default_factory=dict)
 
     def with_score(self, new_score: float, method: str) -> RetrievalResult:
         """保留召回分，另登记真实重排分及计算方式。"""
