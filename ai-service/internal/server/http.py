@@ -414,7 +414,7 @@ class HTTPServer:
 
         @router.get("", response_model=KnowledgeBaseListResponse)
         async def list_knowledge_bases(request: Request) -> KnowledgeBaseListResponse:
-            """返回当前用户的知识库及计数；列表前补齐目录，目录为空时创建默认库。"""
+            """返回当前用户已创建的知识库及计数。"""
             user_id = request.state.user_id
             result = await kb_service.list_knowledge_bases(user_id=user_id)
             if self._rag_service is not None:
@@ -483,16 +483,16 @@ class HTTPServer:
             """上传文档到知识库。"""
             user_id = request.state.user_id
             await kb_service.get_knowledge_base(kb_id, user_id=user_id)
-            form = await request.form()
-            file = form.get("file")
-            if file is None:
-                raise APIError(
-                    code=ErrorCode.INVALID_REQUEST,
-                    reason="MISSING_FILE",
-                    message="No file provided in the 'file' field.",
-                )
-            content = await file.read()
-            filename = file.filename or "unnamed"
+            async with request.form() as form:
+                file = form.get("file")
+                if file is None:
+                    raise APIError(
+                        code=ErrorCode.INVALID_REQUEST,
+                        reason="MISSING_FILE",
+                        message="No file provided in the 'file' field.",
+                    )
+                content = await file.read()
+                filename = file.filename or "unnamed"
             return await document_service.upload(
                 knowledge_base_id=kb_id,
                 user_id=user_id,
@@ -504,7 +504,6 @@ class HTTPServer:
         # 确认当前用户拥有路径中的知识库，再返回该库的文档列表。
         async def list_documents(kb_id: int, request: Request) -> DocumentListResponse:
             user_id = request.state.user_id
-            await kb_service.get_knowledge_base(kb_id, user_id=user_id)
             return await document_service.list_documents(knowledge_base_id=kb_id, user_id=user_id)
 
         @router.get("/{doc_id}", response_model=DocumentResponse)

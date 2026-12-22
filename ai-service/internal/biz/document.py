@@ -2,25 +2,27 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
-
+import asyncio
 import mimetypes
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
+from weakref import WeakValueDictionary
 
 import structlog
 
 from internal.biz.constants import DocumentStatus
 from internal.biz.entity import Document
 from internal.biz.ingestion_state import stage_state
+from internal.biz.knowledge_base import require_owned_knowledge_base
 from pkg.errors.base import APIError
 from pkg.errors.codes import ErrorCode
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
+    from contextlib import AbstractAsyncContextManager
 
     from internal.biz.ingestion import IngestionBiz
-    from internal.biz.repo import DocumentRepo, FileStorageRepo
+    from internal.biz.repo import DocumentRepo, FileStorageRepo, KnowledgeBaseRepo
 
 logger = structlog.get_logger()
 
@@ -57,8 +59,9 @@ class DocumentBiz:
         file_storage_repo: FileStorageRepo,
         ingestion: IngestionBiz,
         on_document_delete: Callable[[int], Awaitable[None]],
+        kb_repo: KnowledgeBaseRepo,
+        account_mutation: Callable[[int], AbstractAsyncContextManager],
         max_file_size: int = MAX_FILE_SIZE,
-        account_mutation=None,
     ) -> None:
         """注入文档存储和入库流程；on_document_delete 清理关联数据，max_file_size 单位为字节。"""
         self._document_repo = document_repo
@@ -66,7 +69,17 @@ class DocumentBiz:
         self._ingestion = ingestion
         self._max_file_size = max_file_size
         self._on_document_delete = on_document_delete
-        self._account_mutation = account_mutation or (lambda _user_id: nullcontext())
+        self._kb_repo = kb_repo
+        self._account_mutation = account_mutation
+        self._kb_locks: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
+
+    def knowledge_base_lock(self, kb_id: int) -> asyncio.Lock:
+        """返回上传登记与删库共用的库锁，调用方在等待和持锁期间保留强引用。"""
+        lock = self._kb_locks.get(kb_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._kb_locks[kb_id] = lock
+        return lock
 
     async def upload(
         self,
@@ -75,14 +88,7 @@ class DocumentBiz:
         filename: str,
         content: bytes,
     ) -> Document:
-        """上传文档。
-
-        1. 校验文件扩展名
-        2. 校验文件大小
-        3. 推断 MIME 类型并校验
-        4. 保存文件到存储
-        5. 创建文档记录（状态 = pending）
-        """
+        """校验上传内容，在库锁内完成文件和文档登记，释放库锁后开始入库。"""
         # 校验扩展名
         ext = PurePosixPath(filename).suffix.lower()
         if ext not in ALLOWED_EXTENSIONS:
@@ -121,29 +127,29 @@ class DocumentBiz:
                 message=f"不支持的文件 MIME 类型 '{mime_type}'。",
             )
 
-        file_path = await self._file_storage_repo.save(filename, content)
-
-        # 创建文档记录（失败时回滚已存文件，防止孤儿文件）
-        document = Document(
-            id=None,
-            knowledge_base_id=knowledge_base_id,
-            user_id=user_id,
-            filename=filename,
-            file_path=file_path,
-            file_size=file_size,
-            mime_type=mime_type,
-            status=DocumentStatus.PENDING,
-            stages=self._ingestion.new_stages(),
-        )
-        try:
-            created = await self._document_repo.create(document)
-        except Exception:
-            logger.error(
-                "document_create_failed_rolling_back_file",
+        lock = self.knowledge_base_lock(knowledge_base_id)
+        async with lock:
+            await require_owned_knowledge_base(self._kb_repo, knowledge_base_id, user_id)
+            stages = self._ingestion.new_stages()
+            file_path = await self._file_storage_repo.save(filename, content)
+            document = Document(
+                id=None,
+                knowledge_base_id=knowledge_base_id,
+                user_id=user_id,
+                filename=filename,
                 file_path=file_path,
+                file_size=file_size,
+                mime_type=mime_type,
+                status=DocumentStatus.PENDING,
+                stages=stages,
             )
-            await self._file_storage_repo.delete(file_path)
-            raise
+            try:
+                created = await self._document_repo.create(document)
+            except Exception:
+                logger.error("document_create_failed_rolling_back_file", file_path=file_path)
+                await self._file_storage_repo.delete(file_path)
+                raise
+        del lock
 
         logger.info(
             "document_uploaded",
@@ -163,36 +169,31 @@ class DocumentBiz:
         force: bool = False,
     ) -> Document:
         """解析并完成下游入库阶段；重解析显式撤销旧就绪状态。"""
-        await self.get_document(document_id, user_id=user_id)
         async with self._account_mutation(user_id):
+            await self.get_document(document_id, user_id=user_id)
             return await self._ingestion.process(document_id, force=force)
 
     # 确认文档存在后，将指定阶段的重试交给入库流程。
     async def retry(self, document_id: int, user_id: int, stage: str | None = None) -> Document:
-        await self.get_document(document_id, user_id=user_id)
         async with self._account_mutation(user_id):
+            await self.get_document(document_id, user_id=user_id)
             return await self._ingestion.process(document_id, stage=stage)
 
     async def list_documents(self, knowledge_base_id: int, user_id: int) -> list[Document]:
-        """列出知识库下所有文档。
+        """列出归属与知识库一致的当前用户文档。"""
+        await require_owned_knowledge_base(self._kb_repo, knowledge_base_id, user_id)
+        return await self._document_repo.list_by_kb(knowledge_base_id, user_id)
 
-        调用前由 HTTP 路由校验知识库所有权；此处仅按知识库 ID 查询。
-        """
-        return await self._document_repo.list_by_kb(knowledge_base_id)
-
-    async def get_document(self, document_id: int, user_id: int | None = None) -> Document:
-        """查单个文档详情。
-
-        这里只校验文档存在；HTTP 路由负责校验知识库所有权和文档归属。
-        本方法不使用 user_id，直接调用时不能据此推断用户已有访问权限。
-        """
+    async def get_document(self, document_id: int, user_id: int) -> Document:
+        """仅在文档和所在知识库均归当前用户时返回详情。"""
         document = await self._document_repo.get_by_id(document_id)
-        if document is None:
+        if document is None or document.user_id != user_id:
             raise APIError(
                 code=ErrorCode.NOT_FOUND,
                 reason="DOCUMENT_NOT_FOUND",
                 message="Document not found.",
             )
+        await require_owned_knowledge_base(self._kb_repo, document.knowledge_base_id, user_id)
         return document
 
     # 与解析和重试共用文档锁，防止删除时仍有任务写入分块或索引。

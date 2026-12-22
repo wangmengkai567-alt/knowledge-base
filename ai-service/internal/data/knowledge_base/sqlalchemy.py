@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from internal.biz.entity import KnowledgeBase
@@ -19,14 +19,11 @@ class SQLAlchemyKnowledgeBaseRepo(KnowledgeBaseRepo):
         self._session_factory = session_factory
 
     async def create(self, kb: KnowledgeBase) -> KnowledgeBase:
-        """插入一条知识库；带主键时需同步 Postgres 序列。"""
+        """插入一条知识库并返回数据库分配的 ID。"""
         async with self._session_factory() as session:
             po = knowledge_base_do_to_po(kb)
             session.add(po)
             await session.commit()
-            # 回填默认库会显式指定 id=1；不把序列推到 MAX(id)，下次自增仍从 1 开始会撞主键
-            if kb.id is not None:
-                await self._sync_id_sequence(session)
             await session.refresh(po)
             return knowledge_base_po_to_do(po)
 
@@ -42,21 +39,18 @@ class SQLAlchemyKnowledgeBaseRepo(KnowledgeBaseRepo):
         await self._attach_counts([kb])
         return kb
 
-    async def list_all(self) -> list[KnowledgeBase]:
-        """列出全部知识库，按创建时间倒序。"""
+    async def list_by_owner(self, owner_id: int) -> list[KnowledgeBase]:
+        """列出指定所有者的知识库，按创建时间倒序。"""
         async with self._session_factory() as session:
-            stmt = select(KnowledgeBasePO).order_by(KnowledgeBasePO.created_at.desc())
+            stmt = (
+                select(KnowledgeBasePO)
+                .where(KnowledgeBasePO.owner_id == owner_id)
+                .order_by(KnowledgeBasePO.created_at.desc())
+            )
             result = await session.execute(stmt)
             kbs = [knowledge_base_po_to_do(po) for po in result.scalars().all()]
         await self._attach_counts(kbs)
         return kbs
-
-    async def list_ids(self) -> list[int]:
-        """只取已有知识库 id，供 Biz 对比 documents 里出现过的 kb id 并回填。"""
-        async with self._session_factory() as session:
-            stmt = select(KnowledgeBasePO.id)
-            result = await session.execute(stmt)
-            return [row[0] for row in result.all()]
 
     async def update(self, kb: KnowledgeBase) -> KnowledgeBase:
         """更新名称 / 描述 / 图标 / 状态，再按 id 读回（带最新计数）。"""
@@ -89,7 +83,7 @@ class SQLAlchemyKnowledgeBaseRepo(KnowledgeBaseRepo):
             return result.rowcount > 0
 
     async def _attach_counts(self, kbs: list[KnowledgeBase]) -> None:
-        """一次查出各库文档数与分块数，避免前端再扇出 documents 接口。"""
+        """仅统计文档与知识库所有者一致的文档数和分块数。"""
         if not kbs:
             return
         kb_ids = [kb.id for kb in kbs if kb.id is not None]
@@ -98,18 +92,14 @@ class SQLAlchemyKnowledgeBaseRepo(KnowledgeBaseRepo):
         async with self._session_factory() as session:
             doc_stmt = (
                 select(DocumentPO.knowledge_base_id, func.count())
-                .where(DocumentPO.knowledge_base_id.in_(kb_ids))
+                .join(KnowledgeBasePO, KnowledgeBasePO.id == DocumentPO.knowledge_base_id)
+                .where(DocumentPO.knowledge_base_id.in_(kb_ids), DocumentPO.user_id == KnowledgeBasePO.owner_id)
                 .group_by(DocumentPO.knowledge_base_id)
             )
             doc_result = await session.execute(doc_stmt)
             doc_counts = {kb_id: count for kb_id, count in doc_result.all()}
 
-            chunk_stmt = (
-                select(DocumentPO.knowledge_base_id, func.count())
-                .join(ChunkPO, ChunkPO.document_id == DocumentPO.id)
-                .where(DocumentPO.knowledge_base_id.in_(kb_ids))
-                .group_by(DocumentPO.knowledge_base_id)
-            )
+            chunk_stmt = doc_stmt.join_from(DocumentPO, ChunkPO, ChunkPO.document_id == DocumentPO.id)
             chunk_result = await session.execute(chunk_stmt)
             chunk_counts = {kb_id: count for kb_id, count in chunk_result.all()}
 
@@ -118,19 +108,3 @@ class SQLAlchemyKnowledgeBaseRepo(KnowledgeBaseRepo):
                 continue
             kb.doc_count = int(doc_counts.get(kb.id, 0))
             kb.chunk_count = int(chunk_counts.get(kb.id, 0))
-
-    async def _sync_id_sequence(self, session: AsyncSession) -> None:
-        """显式插入 id 后对齐自增序列，避免 PostgreSQL 下次 INSERT 撞主键。"""
-        bind = session.get_bind()
-        dialect = bind.dialect.name if bind is not None else ""
-        if dialect != "postgresql":
-            return
-        await session.execute(
-            text(
-                "SELECT setval("
-                "pg_get_serial_sequence('knowledge_bases', 'id'), "
-                "COALESCE((SELECT MAX(id) FROM knowledge_bases), 1)"
-                ")"
-            )
-        )
-        await session.commit()

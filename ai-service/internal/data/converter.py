@@ -47,7 +47,7 @@ def knowledge_base_po_to_do(po: KnowledgeBasePO) -> KnowledgeBase:
 
 def knowledge_base_do_to_po(kb: KnowledgeBase) -> KnowledgeBasePO:
     """KnowledgeBase DO → PO 转换（用于创建）。"""
-    po = KnowledgeBasePO(
+    return KnowledgeBasePO(
         name=kb.name,
         description=kb.description,
         icon=kb.icon,
@@ -58,9 +58,6 @@ def knowledge_base_do_to_po(kb: KnowledgeBase) -> KnowledgeBasePO:
         chunk_size=kb.chunk_size,
         chunk_overlap=kb.chunk_overlap,
     )
-    if kb.id is not None:
-        po.id = kb.id
-    return po
 
 
 def document_po_to_do(po: DocumentPO) -> Document:

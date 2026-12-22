@@ -4,20 +4,25 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, delete, func, select, update
 
 from internal.biz.constants import DocumentStatus, EmbeddingStatus
 from internal.biz.entity import DocumentSearchMetadata
 from internal.biz.ingestion_state import ingestion_status
 from internal.biz.repo import DocumentRepo
 from internal.data.converter import document_do_to_po, document_po_to_do
-from internal.data.models import ChunkPO, DocumentPO
+from internal.data.models import ChunkPO, DocumentPO, KnowledgeBasePO
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
     from internal.biz.entity import Document
 
+
+_DOCUMENT_OWNERSHIP = and_(
+    KnowledgeBasePO.id == DocumentPO.knowledge_base_id,
+    KnowledgeBasePO.owner_id == DocumentPO.user_id,
+)
 
 
 class SQLAlchemyDocumentRepo(DocumentRepo):
@@ -28,13 +33,15 @@ class SQLAlchemyDocumentRepo(DocumentRepo):
         self._session_factory = session_factory
 
     async def create(self, document: Document) -> Document:
-        """插入文档记录并提交，刷新数据库生成的 ID 和时间后返回领域对象。"""
+        """在提交前完成数据库生成字段的读回和领域对象转换。"""
         async with self._session_factory() as session:
             po = document_do_to_po(document)
             session.add(po)
-            await session.commit()
+            await session.flush()
             await session.refresh(po)
-            return document_po_to_do(po)
+            created = document_po_to_do(po)
+            await session.commit()
+            return created
 
     async def get_by_id(self, document_id: int) -> Document | None:
         """按 ID 查询文档并补充分块/向量完成数量；不存在时返回 None。"""
@@ -52,10 +59,14 @@ class SQLAlchemyDocumentRepo(DocumentRepo):
         """召回后复查入库状态与来源版本，仅读取组装候选所需的列。"""
         if not document_ids:
             return []
-        stmt = select(
-            DocumentPO.id, DocumentPO.knowledge_base_id, DocumentPO.filename,
-            DocumentPO.created_at, DocumentPO.updated_at, DocumentPO.stages,
-        ).where(DocumentPO.id.in_(document_ids))
+        stmt = (
+            select(
+                DocumentPO.id, DocumentPO.knowledge_base_id, DocumentPO.filename,
+                DocumentPO.created_at, DocumentPO.updated_at, DocumentPO.stages,
+            )
+            .join(KnowledgeBasePO, _DOCUMENT_OWNERSHIP)
+            .where(DocumentPO.id.in_(document_ids))
+        )
         async with self._session_factory() as session:
             rows = await session.execute(stmt)
             return [
@@ -68,6 +79,7 @@ class SQLAlchemyDocumentRepo(DocumentRepo):
         """召回前仅根据文档 ID 和入库步骤筛选就绪文档。"""
         stmt = (
             select(DocumentPO.id, DocumentPO.stages)
+            .join(KnowledgeBasePO, _DOCUMENT_OWNERSHIP)
             .where(DocumentPO.knowledge_base_id == knowledge_base_id)
             .order_by(DocumentPO.created_at.desc())
         )
@@ -75,19 +87,12 @@ class SQLAlchemyDocumentRepo(DocumentRepo):
             rows = await session.execute(stmt)
             return [doc_id for doc_id, stages in rows if ingestion_status(stages) == "ready"]
 
-    async def list_distinct_kb_ids(self) -> list[int]:
-        """返回文档记录引用过的非空知识库 ID，去除重复项。"""
-        async with self._session_factory() as session:
-            stmt = select(DocumentPO.knowledge_base_id).distinct()
-            result = await session.execute(stmt)
-            return [row[0] for row in result.all() if row[0] is not None]
-
-    async def list_by_kb(self, knowledge_base_id: int) -> list[Document]:
-        """按创建时间倒序列出知识库文档，并附上分块/向量完成数量。"""
+    async def list_by_kb(self, knowledge_base_id: int, user_id: int) -> list[Document]:
+        """按创建时间倒序列出指定用户的知识库文档，并附上分块/向量完成数量。"""
         async with self._session_factory() as session:
             stmt = (
                 select(DocumentPO)
-                .where(DocumentPO.knowledge_base_id == knowledge_base_id)
+                .where(DocumentPO.knowledge_base_id == knowledge_base_id, DocumentPO.user_id == user_id)
                 .order_by(DocumentPO.created_at.desc())
             )
             result = await session.execute(stmt)

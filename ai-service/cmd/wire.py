@@ -180,6 +180,7 @@ def create_app() -> FastAPI:
         document_repo=document_repo,
         file_storage_repo=file_storage_repo,
         ingestion=ingestion,
+        kb_repo=kb_repo,
         max_file_size=settings.security.max_request_body_size,
         on_document_delete=chunk_biz.delete_chunks,
         account_mutation=accounts.mutation,

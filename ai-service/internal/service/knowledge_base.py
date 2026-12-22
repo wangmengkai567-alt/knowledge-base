@@ -29,8 +29,8 @@ class KnowledgeBaseService:
             total=len(kbs),
         )
 
-    async def get_knowledge_base(self, kb_id: int, user_id: int | None = None) -> KnowledgeBaseResponse:
-        """获取知识库详情；提供 user_id 时由业务层核对所有权。"""
+    async def get_knowledge_base(self, kb_id: int, user_id: int) -> KnowledgeBaseResponse:
+        """获取当前用户拥有的知识库详情。"""
         kb = await self._kb_biz.get_knowledge_base(kb_id, user_id=user_id)
         return KnowledgeBaseResponse.from_domain(kb)
 
@@ -45,7 +45,7 @@ class KnowledgeBaseService:
         return KnowledgeBaseResponse.from_domain(kb)
 
     async def update_knowledge_base(
-        self, kb_id: int, body: KnowledgeBaseUpdateRequest, user_id: int | None = None
+        self, kb_id: int, body: KnowledgeBaseUpdateRequest, user_id: int
     ) -> KnowledgeBaseResponse:
         """把本次提供的可修改字段交给业务层，返回更新后的知识库。"""
         kb = await self._kb_biz.update_knowledge_base(

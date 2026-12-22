@@ -27,13 +27,15 @@ Copy-Item ai-service/.env.example ai-service/.env
 
 环境变量保留给 PostgreSQL、Redis、Tavily 等部署参数，见 [环境变量模板](ai-service/.env.example)。
 
-`AI_SERVER__WORKERS` 必须为 **1**；关键词索引是进程内状态。保留既有向量与上传文件，不为启用工具问答重新上传全部资料。
+`AI_SERVER__WORKERS` 必须为 **1**，关键词索引和知识库锁作用于单个后端进程。保留既有向量与上传文件，不为启用工具问答重新上传全部资料。
 
 登录使用用户名和密码。升级时，已有账号自动获得基于邮箱前缀的用户名，重名时附加用户 ID。注册时指定唯一用户名，并填写账号邮箱。
 
 ## Docker 运行与显式迁移
 
 使用 Docker Compose V2，在项目根目录执行命令。先按上文填写根目录 `.env`，包括 `POSTGRES_PASSWORD`。Compose 提供前端、FastAPI、PostgreSQL 和 Redis。前端镜像构建时执行 `npm ci` 与 `npm run build`，运行时由 Nginx 提供页面并把同源 `/api` 转发给后端。流式问答事件收到后立即转发。
+
+宿主机通过 `web` 访问页面与 API。FastAPI、PostgreSQL 和 Redis 使用容器网络。Redis 使用 `noeviction`，达到 256 MB 内存上限时会拒绝需要增加内存的写入，保留未过期的会话和限流记录。详见 [Redis 淘汰策略](https://redis.io/docs/latest/develop/reference/eviction/)。
 
 ### 首次启动
 
@@ -51,7 +53,7 @@ docker compose -f deployments/docker/docker-compose.yaml --env-file .env run --r
 docker compose -f deployments/docker/docker-compose.yaml --env-file .env up -d --wait ai-service web
 ```
 
-打开 [知识库前端](http://127.0.0.1:8085)。可在根目录 `.env` 用 `WEB_PORT` 切换宿主机端口，用 `WEB_BIND_HOST` 设置监听地址。默认是 `127.0.0.1:8085`。
+打开 [知识库前端](http://127.0.0.1:8085)。新账号登录后，在知识库页点击「新建知识库」创建第一个库。可在根目录 `.env` 用 `WEB_PORT` 切换宿主机端口，用 `WEB_BIND_HOST` 设置监听地址。默认是 `127.0.0.1:8085`。
 
 ### 迁移已有账号的模型配置
 
@@ -84,11 +86,11 @@ docker compose -f deployments/docker/docker-compose.yaml --env-file .env ps web 
 curl -fsS http://127.0.0.1:8085/health/ready
 ```
 
-`web` 的健康检查访问前端首页，后端的健康检查访问 `/health/ready`。从前端端口查询 `/health/ready` 可同时验证 API 代理与后端的数据库、Redis 就绪状态。可在后端容器日志中确认关键词索引重建，并逐文档核对入库状态。后端还提供 `/health/live`、`/metrics` 和[接口文档](http://localhost:8084/docs)。
+`web` 的健康检查访问前端首页，后端的健康检查访问 `/health/ready`。从前端端口查询 `/health/ready` 可同时验证 API 代理与后端的数据库、Redis 就绪状态。可在后端容器日志中确认关键词索引重建，并逐文档核对入库状态。容器网络内可访问后端的 `/health/live` 和 `/metrics`。
 
 ## 本机后端与前端
 
-Python 环境和依赖统一由 uv 管理。已有数据默认在 Docker PostgreSQL；本机运行前须显式配置同一目标数据库、Redis、原文件路径，避免误用模板 SQLite。
+Python 环境和依赖统一由 uv 管理。本机直启后端时，配置本机可访问的数据库、Redis 和上传目录。后端默认监听 `8084`，可打开[接口文档](http://127.0.0.1:8084/docs)。
 
 ```bash
 cd ai-service

@@ -15,8 +15,6 @@ services:
       context: ../..
       dockerfile: deployments/docker/Dockerfile
     container_name: ai-service
-    ports:
-      - "${AI_SERVER__HTTP_PORT:-8084}:8084"
     environment:
       - AI_DATABASE__URL=postgresql+asyncpg://ai_kb:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/ai_kb
       - AI_REDIS__URL=redis://redis:6379/0
@@ -90,8 +88,6 @@ services:
       POSTGRES_DB: ai_kb
       POSTGRES_USER: ai_kb
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - ai-postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -110,8 +106,6 @@ services:
   redis:
     image: redis:7-alpine
     container_name: ai-redis
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
     volumes:
       - ai-redis-data:/data
     healthcheck:
@@ -120,7 +114,7 @@ services:
       timeout: 5s
       start_period: 5s
       retries: 5
-    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    command: redis-server --maxmemory 256mb --maxmemory-policy noeviction
     restart: unless-stopped
     networks:
       - ai-network

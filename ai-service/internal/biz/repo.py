@@ -56,7 +56,7 @@ class DocumentRepo(ABC):
 
     @abstractmethod
     async def create(self, document: Document) -> Document:
-        """创建文档记录，返回带 id 的 Document。"""
+        """提交文档记录并返回带 ID 的 Document，提交后不再读回记录。"""
         ...
 
     @abstractmethod
@@ -70,18 +70,13 @@ class DocumentRepo(ABC):
         ...
 
     @abstractmethod
-    async def list_by_kb(self, knowledge_base_id: int) -> list[Document]:
-        """列出知识库下所有文档。"""
+    async def list_by_kb(self, knowledge_base_id: int, user_id: int) -> list[Document]:
+        """列出知识库下属于指定用户的文档。"""
         ...
 
     @abstractmethod
     async def list_ready_ids(self, knowledge_base_id: int) -> list[int]:
         """列出指定知识库中可以检索的文档 ID。"""
-        ...
-
-    @abstractmethod
-    async def list_distinct_kb_ids(self) -> list[int]:
-        """列出 documents 表中出现过的 knowledge_base_id（用于回填知识库表）。"""
         ...
 
     @abstractmethod
@@ -117,7 +112,7 @@ class KnowledgeBaseRepo(ABC):
 
     @abstractmethod
     async def create(self, kb: KnowledgeBase) -> KnowledgeBase:
-        """创建知识库。若 kb.id 已指定则按该 id 插入（回填存量文档）。"""
+        """创建知识库并返回分配 ID 后的记录。"""
         ...
 
     @abstractmethod
@@ -126,13 +121,8 @@ class KnowledgeBaseRepo(ABC):
         ...
 
     @abstractmethod
-    async def list_all(self) -> list[KnowledgeBase]:
-        """列出全部知识库（含文档数 / 分块数聚合）。"""
-        ...
-
-    @abstractmethod
-    async def list_ids(self) -> list[int]:
-        """列出已有知识库 ID。"""
+    async def list_by_owner(self, owner_id: int) -> list[KnowledgeBase]:
+        """列出指定所有者的知识库（含文档数 / 分块数聚合）。"""
         ...
 
     @abstractmethod
