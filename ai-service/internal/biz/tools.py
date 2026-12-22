@@ -53,6 +53,7 @@ class ToolArguments(BaseModel):
 
 
 _KNOWLEDGE_SEARCH_QUERY_LIMIT = 512
+_INITIAL_KNOWLEDGE_SEARCH_ID = "call_program_initial_knowledge_search"
 
 
 # 定义知识库检索工具的输入格式，并在执行前校验模型提交的参数。
@@ -68,7 +69,7 @@ def plan_initial_knowledge_search(query: str, top_k: int, *, allow_web: bool) ->
     if allow_web or not 0 < len(text) <= _KNOWLEDGE_SEARCH_QUERY_LIMIT:
         return None
     arguments = KnowledgeSearchArguments(query=text, top_k=top_k)
-    return ToolCall("call_program_initial_knowledge_search", "knowledge_base_search", arguments.model_dump_json())
+    return ToolCall(_INITIAL_KNOWLEDGE_SEARCH_ID, "knowledge_base_search", arguments.model_dump_json())
 
 
 # 网页工具通过已登记的编号选择网页，实际网址由服务器查找。
@@ -451,6 +452,7 @@ class ReadOnlyToolExecutor:
                 arguments.query, session.scope.knowledge_base_ids,
                 min(arguments.top_k, session.search_top_k),
                 **({"rerank": session.rerank} if session.rerank is not None else {}),
+                **({"prioritize_parts": True} if call.id == _INITIAL_KNOWLEDGE_SEARCH_ID and not session.scope.allow_web else {}),
             )
             with measure_latency("material_preparation"):
                 sources: list[AnswerSource | WebSource] = list(await self._materials.prepare(hits))

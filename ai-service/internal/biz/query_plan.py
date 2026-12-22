@@ -172,6 +172,7 @@ class QueryPlan:
     variants: tuple[str, ...]
     rerank_query: str = ""
     synonym_terms: tuple[str, ...] = ()
+    focused_variants: tuple[str, ...] = ()
 
     @property
     def embed_texts(self) -> list[str]:
@@ -179,7 +180,16 @@ class QueryPlan:
         return list(self.variants)
 
 
-def plan_query(query: str, *, expand: bool = True, max_variants: int = 3) -> QueryPlan:
+def question_parts(query: str) -> list[str]:
+    """按显式分隔符提取有顺序的子问题。"""
+    return list(dict.fromkeys(
+        part.strip() for part in re.split(r"[；;？?。\n]+|以及|(?<=\s)和(?=\s)", query) if part.strip()
+    ))
+
+
+def plan_query(
+    query: str, *, expand: bool = True, max_variants: int = 3, prioritize_parts: bool = False,
+) -> QueryPlan:
     """生成去重的查询变体、BM25 关键词和重排查询，不执行模型调用。
 
     expand=False 时仅使用原问题作为向量查询；开启时按 max_variants 限制变体数量。
@@ -198,13 +208,13 @@ def plan_query(query: str, *, expand: bool = True, max_variants: int = 3) -> Que
         lexical = _join_unique(lexical, synonym_terms)
 
     english_core = _to_english_terms(core)
-    variants: list[str] = [normalized]
+    parts = question_parts(normalized) if prioritize_parts else []
+    # 省略主题的子问题沿用原问题中的英文术语；原问题仍独立参与召回。
+    terms = query_english_terms(normalized)
+    focus = [_join_unique(part, terms) for part in parts] if len(parts) > 1 else []
+    variants = [normalized]
     if expand:
-        for candidate in (english_core, core, lexical):
-            if candidate and candidate not in variants:
-                variants.append(candidate)
-            if len(variants) >= max(1, max_variants):
-                break
+        variants = list(dict.fromkeys([normalized, *focus, english_core, core, lexical]))[:max(1, max_variants)]
 
     rerank_query = english_core
     if synonym_terms:
@@ -216,6 +226,7 @@ def plan_query(query: str, *, expand: bool = True, max_variants: int = 3) -> Que
         variants=tuple(variants),
         rerank_query=rerank_query,
         synonym_terms=synonym_terms,
+        focused_variants=tuple(variant for variant in variants[1:] if variant in focus),
     )
 
 

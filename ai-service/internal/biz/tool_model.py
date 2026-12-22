@@ -200,6 +200,13 @@ class ToolModel:
         if session.finished and any(message["role"] == "tool" and json.loads(message["content"]).get("selection") is not None for message in messages):
             instructions.append("取证已结束，只能依据 finish_research 选定的引用生成最终答案。")
         history = ToolModel.final_history(messages) if final else ToolModel.project_history(messages)
+        if final and not session.scope.allow_web:
+            instructions.append(
+                "按所问分项直答。通常用 2–4 条短句，所有 claims.text 合计以约 120–160 个汉字为目标。"
+                "逐项写出原文支持的核心术语、结论和必要前提，保留所问的步骤、原有数值和代码。"
+                "权限或分级题写清各等级的许可与限制；原文流程图中的决策规则可用短句引用。"
+                "合并重复事实，省去背景铺垫和额外举例；具体要点确需更多文字时完整回答。"
+            )
         instructions.extend(message["content"] for message in history if message["role"] == "system")
         return [
             {"role": "system", "content": "\n\n".join(instructions)},

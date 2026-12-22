@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 
 from internal.biz.ingestion_state import ingestion_status
-from internal.biz.query_plan import plan_query
+from internal.biz.query_plan import plan_query, question_parts
 from internal.biz.relevance import apply_relevance_gate
 from internal.biz.text_structure import fenced_code_ranges
 from pkg.errors.base import RAGError
@@ -167,17 +167,23 @@ class MaterialProcessor:
                     runs.append([])
                 runs[-1].append(by_position[pos])
             for run in runs:
-                ids = {chunk.id for chunk in run}
+                segments: list[MaterialSegment] = []
+                covered_until = spans[run[0].position][0]
+                for chunk in run:
+                    start, end = spans[chunk.position]
+                    # 连续分块的重叠位置已由上一片段覆盖，只保留本块新增的原文。
+                    # 规范分块的终点位于代码块之外，因此去重后仍可直接核对完整围栏。
+                    begin = max(start, covered_until)
+                    if begin < end:
+                        segments.append(MaterialSegment(
+                            chunk.id, chunk.position, begin - start, end - start,
+                            chunk.content[begin - start:],
+                            [(left - start, right - start)
+                             for left, right in codes if begin <= left < right <= end],
+                        ))
+                    covered_until = max(covered_until, end)
+                ids = {segment.chunk_id for segment in segments}
                 included = [hit for hit in doc_hits if hit.chunk_id in ids]
-                segments = [
-                    MaterialSegment(
-                        chunk.id, chunk.position, 0, len(chunk.content), chunk.content,
-                        [(left - spans[chunk.position][0], right - spans[chunk.position][0])
-                         for left, right in codes
-                         if spans[chunk.position][0] <= left < right <= spans[chunk.position][1]],
-                    )
-                    for chunk in run
-                ]
                 first = doc_hits[0]
                 ranked.append(
                     (
@@ -236,13 +242,6 @@ def clip_source(source: AnswerSource | WebSource, length: int) -> AnswerSource |
         truncated=True,
         retrieval_hits=[hit for hit in source.retrieval_hits if hit.chunk_id in ids],
     )
-
-
-def question_parts(query: str) -> list[str]:
-    """按问号、分号等显式分隔符拆分问题，去重后返回待查询主题，不调用模型。"""
-    return list(dict.fromkeys(
-        part.strip() for part in re.split(r"[；;？?。\n]+|以及|(?<=\s)和(?=\s)", query) if part.strip()
-    ))
 
 
 def question_terms(query: str) -> set[str]:
@@ -387,6 +386,7 @@ def pack_sources(
         return []
     terms = question_terms(query)
     excerpts = []
+    captioned_blocks: list[_Excerpt] = []
     contexts = {}
     named = set()
     for index, source in enumerate(candidates):
@@ -416,17 +416,25 @@ def pack_sources(
             # 搜索摘要已是短资料，优先保留完整内容。
             ranges = ([(0, len(content))] if content.strip() and isinstance(source, WebSource)
                       and source.source_type == "web_search_summary" else _text_ranges(content, code_ranges))
-            scores = [sum(1 for term in local_terms if term in content[left:right].casefold())
-                      for left, right in ranges]
+            paragraphs = [content[left:right].casefold() for left, right in ranges]
+            scores = [sum(term in paragraph for term in local_terms) for paragraph in paragraphs]
+            fence_ends = dict(code_ranges)
             hit = ((isinstance(source, AnswerSource) and source.segments[segment].chunk_id in hit_ids)
                    or (isinstance(source, WebSource) and source.source_type == "web_page"))
             for position, (left, right) in enumerate(ranges):
                 direct = scores[position]
+                code_end = fence_ends.get(left)
+                if (position > 0 and code_end is not None and code_end <= right
+                        and paragraphs[position - 1].rstrip().endswith((":", "："))):
+                    # 正文分段可把空行附在围栏后；证据仍只使用规范围栏的完整范围。
+                    direct = max(direct, max(scores[max(0, position - 6):position]))
+                    if direct:
+                        captioned_blocks.append(_Excerpt(index, segment, left, code_end, direct, left, code_end))
                 neighbor = max(scores[max(0, position - 1):position + 2], default=0)
                 # 同时考虑相邻句的关键词命中，选择正文时保留命中位置前后的句子。
                 score = direct * 4 + neighbor + (0.25 if hit else 0)
                 # 正文既包含完整页标题又有其他说明文字时，增加该片段的排序分。
-                paragraph = content[left:right].casefold()
+                paragraph = paragraphs[position]
                 if (title_phrase and title_phrase in paragraph
                         and paragraph.replace(title_phrase, "", 1).strip(" \t\r\n?？#")):
                     score += 8
@@ -533,7 +541,9 @@ def pack_sources(
             chosen.append(window)
 
     # 正文按相关度成批试装，避免每增加一句都对完整请求重新分词。
-    optional = [item for item in [*first, *rest] if not contained(item)]
+    # 各来源核心句之后，优先保留与其相关的完整示例，再补上下文。
+    captioned_blocks.sort(key=lambda item: (-item.score, item.source, item.segment, item.start))
+    optional = [item for item in [*captioned_blocks, *first, *rest] if not contained(item)]
     best = project(chosen)
     lower, upper = 0, len(optional)
     while lower < upper:

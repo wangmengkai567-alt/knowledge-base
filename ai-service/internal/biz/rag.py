@@ -20,9 +20,8 @@ from internal.biz.materials import (
     WebSource,
     evidence_coverage,
     pack_sources,
-    question_parts,
-    source_identity,
 )
+from internal.biz.query_plan import question_parts
 from internal.biz.run_timing import active_run_timing, measure_latency
 from internal.biz.tool_types import (
     ANSWER_CONTRACT_VERSION,
@@ -57,6 +56,7 @@ _STOP_DETAILS = {
     "no_new_evidence": "补查没有找到可加入回答的新正文、目录或定位信息。",
     "repeated_call": "检测到重复工具动作，本次停止继续取证。",
     "evidence_complete": "已显式选定足以回答的证据。",
+    "knowledge_search_complete": "已在授权知识库按原问题及其分项检索。逐项依据已读原文作答，缺少依据时指出具体缺项。",
     "evidence_insufficient": "已显式确认所查资料不足以完整回答。",
     "web_read_failed": "某个网页正文读取失败；只能依据已成功取得的资料回答，缺少必要依据时说明无法核实，不得声称读过失败网页或证明其内容不存在。",
 }
@@ -235,15 +235,8 @@ class RAGBiz:
                     "context": "资料仅来自后续工具结果。",
                 }
             )
-            # 先登记“尚无资料”的关键词匹配情况，循环取得资料后会更新这条 system 消息。
-            messages.append(_coverage_control(query, []))
-            # 循环会直接更新 run：成功时写入答案，遇到限制或失败时记录相应终态。
-            if initial_search is not None:
-                messages.append({"role": "system", "content": (
-                    "程序已按原问题检索知识库。先核对首查原文是否支持用户所问的各项内容。"
-                    "操作题若已取得所需步骤、命令和必要前提的直接证据，立即调用 finish_research。"
-                    "补查仅针对用户明确询问且现有资料无法支持的内容。确认资料不足时，调用 finish_research。"
-                )})
+            if initial_search is None:
+                messages.append(_coverage_control(query, []))
             await self._loop(run, session, messages, output_tokens, temperature, initial_search, on_answer_chunk)
         except asyncio.CancelledError:
             # 用户取消或外层任务取消都先记为 cancelled，保留已经发生的用量和事件。
@@ -321,6 +314,7 @@ class RAGBiz:
 
     def _budget_plan(
         self, messages: list[dict], session: ToolSession, run: AnswerRun, output_tokens: int,
+        *, planned_stop_reason: str = "",
     ) -> RequestBudgetPlan:
         """根据当前请求上下文，构建下一轮取证和最终回答的预算计划。
 
@@ -328,14 +322,15 @@ class RAGBiz:
         输入按固定模型 tokenizer 与显式请求余量估算，实际用量另行结算。
         本方法只返回计算结果，不发起模型请求，也不修改 run 中的用量或预留记录。
         """
+        stop_reason = run.exploration_stop_reason or planned_stop_reason
         return RequestBudgetPlan(
             # 取证请求的输入估算，包含提示消息、历史资料和可用工具定义。
-            0 if run.exploration_stop_reason else self._model.estimate(messages, session),
+            0 if stop_reason else self._model.estimate(messages, session),
             # 逐条计量允许的收尾原因，按最大 token 估算预留最终请求；最终请求不携带工具定义，但包含答案 Schema。
             # finished=True 只设置在会话副本上，不改变原会话的取证状态。
-            (self._model.estimate([*messages, _final_control(run.exploration_stop_reason)],
+            (self._model.estimate([*messages, _final_control(stop_reason)],
                                   replace(session, finished=True), final=True)
-             if run.exploration_stop_reason else self._model.estimate_final_reserve(
+             if stop_reason else self._model.estimate_final_reserve(
                  messages, replace(session, finished=True), [_final_control(reason) for reason in _STOP_DETAILS],
              )),
             output_tokens,
@@ -360,23 +355,26 @@ class RAGBiz:
         每轮先检查取消、时限和预算，再请求工具动作或最终回答；工具资料经去重和裁剪后，
         在下一次实际送模时登记。函数通过修改 run 和 session 保存进度，不返回答案字符串。
         """
-        program_search = initial_search is not None
-        stop_after_duplicate_evidence = (
-            program_search and not session.scope.allow_web and len(question_parts(session.question)) == 1
-        )
         seen_calls: set[str] = set()  # 已执行动作的规范化参数键，用于拒绝重复工具动作。
         seen_ids: set[str] = set()    # 模型已使用的调用编号，防止同一编号绑定多份结果。
         seen_matches: set[tuple[str, int, int]] = set()  # 已返回的网页定位范围，用于判断是否获得新信息。
         # 工具取得的资料先暂存；只有随下一次模型请求发出时才加入 run.sources。
         pending_sources: list[AnswerSource | WebSource] = []
+        prepared_final: RequestBudgetPlan | None = None
         no_progress = 0        # 连续没有新增正文、目录或定位结果的工具动作数。
         web_attempted = False  # 开启联网时，允许先尝试网页工具，再因连续空结果停止取证。
         while run.status == "running":
             self._check_active(run, session)
             usage, limits = run.usage, run.limits
-            plan = self._budget_plan(messages, session, run, output_tokens)
-            # 停止取证后仍需执行最终生成；只有 run.finish() 才结束整次问答。
-            if not run.exploration_stop_reason:
+            plan = prepared_final or self._budget_plan(
+                messages, session, run, output_tokens,
+                planned_stop_reason="knowledge_search_complete" if initial_search is not None else "",
+            )
+            # 程序检索无需为取证模型预留请求额度。
+            if initial_search is not None and (reason := plan.stop_reason(final=True)):
+                run.finish("budget_exhausted", reason)
+                return
+            if initial_search is None and not run.exploration_stop_reason:
                 if usage.model_calls >= limits.model_calls - 1:
                     run.stop_exploration("model_call_limit")
                 elif usage.tool_calls >= limits.tool_calls:
@@ -390,19 +388,19 @@ class RAGBiz:
                 if not usage.tool_calls:
                     run.finish("budget_exhausted", run.exploration_stop_reason)
                     return
-                # 最终请求不再携带探索工具及其历史，按最终预算重新装载已送模原文。
-                # 本轮待送模的片段也参与装载，但仅在最终请求实际发出时登记。
-                _, reason = self._fit_results(
-                    [], run, messages, len(messages), session, output_tokens,
-                    pending_sources=pending_sources,
-                )
-                if reason:
-                    run.finish("budget_exhausted", reason)
-                    return
-                pending_ids = {source.citation_id for source in pending_sources}
-                pending_sources = [source for source in session.active_sources
-                                   if source.citation_id in pending_ids]
-                plan = self._budget_plan(messages, session, run, output_tokens)
+                if prepared_final is None:
+                    # 工具探索结束后按最终空间重新装载。程序检索已完成最终装包。
+                    _, reason = self._fit_results(
+                        [], run, messages, len(messages), session, output_tokens,
+                        pending_sources=pending_sources,
+                    )
+                    if reason:
+                        run.finish("budget_exhausted", reason)
+                        return
+                    pending_ids = {source.citation_id for source in pending_sources}
+                    pending_sources = [source for source in session.active_sources
+                                       if source.citation_id in pending_ids]
+                    plan = self._budget_plan(messages, session, run, output_tokens)
             remaining = plan.remaining_tokens
             reserve = plan.final_reservation
             usage.final_reserved_tokens = reserve
@@ -417,7 +415,7 @@ class RAGBiz:
                 origin = "program"
             else:
                 result = await self._request_model_action(
-                    run, session, messages, plan, temperature, pending_sources, program_search, on_answer_chunk,
+                    run, session, messages, plan, temperature, pending_sources, on_answer_chunk,
                 )
                 if result is None:
                     return
@@ -457,15 +455,14 @@ class RAGBiz:
             start = len(messages)
             for call in tool_calls:
                 messages.append(self._denied(call, "RUN_STOPPED").to_message())
-            # 新动作及其占位结果也占空间；执行前用同一装载器重新分配历史原文，保留收尾预算。
-            prepared_history, reason = self._fit_results([], run, messages, start, session, output_tokens)
-            if prepared_history is None:
-                # 尚未执行任何动作，无需把无法容纳的请求加入后续原生协议。
-                # 保留上一份完整上下文和预留额度，用最后一轮回答明确结束。
-                del messages[before_action:]
-                run.stop_exploration(reason)
-                run.emit("tool_rejected", reason=reason, count=len(tool_calls))
-                continue
+            if origin == "model":
+                # 在执行新动作前，先检查占位工具结果是否仍可容纳。
+                prepared_history, reason = self._fit_results([], run, messages, start, session, output_tokens)
+                if prepared_history is None:
+                    del messages[before_action:]
+                    run.stop_exploration(reason)
+                    run.emit("tool_rejected", reason=reason, count=len(tool_calls))
+                    continue
             batch_results: list[ToolResult] = []
             for index, call in enumerate(tool_calls):
                 self._check_active(run, session)
@@ -540,10 +537,15 @@ class RAGBiz:
                     run.evidence_selection = result_tool.selection
                     run.stop_exploration("evidence_complete" if result_tool.selection["outcome"] == "answered" else "evidence_insufficient")
                 batch_results.append(result_tool)
+            if origin == "program":
+                run.stop_exploration("knowledge_search_complete")
             bounded_results, reason = self._fit_results(
                 batch_results, run, messages, start, session, output_tokens,
             )
             if bounded_results is None:
+                if origin == "program":
+                    run.finish("budget_exhausted", reason)
+                    return
                 # 保留已经预留过的未送模占位结果，不增加错误说明挤掉收尾空间。
                 run.stop_exploration(reason)
                 run.emit("materials_rejected", call_ids=[item.call_id for item in batch_results], reason=reason)
@@ -566,15 +568,8 @@ class RAGBiz:
                     citation_ids=[source.citation_id for source in bounded.sources],
                     truncated=any(source.truncated for source in bounded.sources),
                 )
-            # 单主题补查只命中已送模的文档版本、且没有可送模的新片段时，使用现有原文收尾。
-            if (
-                stop_after_duplicate_evidence and session.active_sources and len(batch_results) == 1
-                and batch_results[0].name == "knowledge_base_search" and batch_results[0].sources
-                and not bounded_results[0].sources
-            ):
-                known = {source_identity(source) for source in run.sources}
-                if all(source_identity(source) in known for source in batch_results[0].sources):
-                    run.stop_exploration("no_new_evidence")
+            if origin == "program":
+                prepared_final = self._budget_plan(messages, session, run, output_tokens)
             if no_progress >= 2 and (not session.scope.allow_web or web_attempted):
                 run.stop_exploration("no_new_evidence")
 
@@ -586,7 +581,6 @@ class RAGBiz:
         plan: RequestBudgetPlan,
         temperature: float | None,
         pending_sources: list[AnswerSource | WebSource],
-        program_search: bool,
         on_answer_chunk: Callable[[AnswerRun, str], None] | None,
     ) -> ChatResult | None:
         """准备并发送一次真实模型请求，记入模型额度和送模原文。"""
@@ -652,7 +646,7 @@ class RAGBiz:
         stream_context = active_answer_delta.set(preview)
         try:
             # 发送已准备的消息：取证阶段请求工具调用，最终阶段请求答案。
-            phase = "final_model" if final else "exploration_model" if program_search or call_number > 1 else "initial_model"
+            phase = "final_model" if final else "exploration_model" if call_number > 1 else "initial_model"
             with measure_latency(phase):
                 result = await self._model.request_action(prepared, session)
         except BaseException as exc:
@@ -809,7 +803,12 @@ class RAGBiz:
             return not reason
 
         limited: set[int] = set()
+        reuse_windows = run.exploration_stop_reason == "knowledge_search_complete"
         while True:
+            if reuse_windows and fits(candidates):
+                # 已由检索工具裁出的原文窗口能完整装入最终请求，直接保留。
+                packed = candidates
+                break
             _, empty = project([])
             empty_plan = self._budget_plan(empty, session, run, output_tokens)
             reason = empty_plan.stop_reason(final=final_only)

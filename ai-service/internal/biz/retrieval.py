@@ -87,7 +87,8 @@ class RetrievalBiz:
         self._rrf_k = rrf_k
 
     async def retrieve_many(
-        self, query: str, knowledge_base_ids: list[int] | tuple[int, ...], top_k: int, *, rerank: bool | None = None
+        self, query: str, knowledge_base_ids: list[int] | tuple[int, ...], top_k: int, *,
+        rerank: bool | None = None, prioritize_parts: bool = False,
     ) -> list[RetrievalResult]:
         """问答和只读工具共用跨库协调；任何分支失败都停止其余分支。"""
         if rerank is True and not self._rerank_enabled:
@@ -95,7 +96,7 @@ class RetrievalBiz:
         hits = await self._retrieve_from_bases(
             query, knowledge_base_ids, top_k,
             rerank=self._rerank_enabled if rerank is None else rerank,
-            apply_threshold=True, dedupe_by_document=False,
+            apply_threshold=True, dedupe_by_document=False, prioritize_parts=prioritize_parts,
         )
         # 只有同类型、同计算方式的分数可跨库比较，不能直接混排余弦分与 RRF 分。
         if len({(hit.score_type, hit.score_method) for hit in hits}) > 1:
@@ -150,6 +151,7 @@ class RetrievalBiz:
         rerank: bool,
         apply_threshold: bool,
         dedupe_by_document: bool,
+        prioritize_parts: bool = False,
     ) -> list[RetrievalResult]:
         if not knowledge_base_ids:
             return []
@@ -161,6 +163,7 @@ class RetrievalBiz:
             query,
             expand=self._query_expand_enabled,
             max_variants=self._max_query_variants,
+            prioritize_parts=prioritize_parts,
         )
         if not plan.original:
             logger.warning("empty_query_skip_retrieval")
@@ -317,7 +320,7 @@ class RetrievalBiz:
                 filter_metadata=filter_metadata,
                 document_ids=document_ids,
                 query_text=text,
-                keyword_query=plan.lexical,
+                keyword_query=plan_query(text, expand=False).lexical if text in plan.focused_variants else plan.lexical,
             ))
             for text, vector in zip(plan.embed_texts, vectors, strict=True)
         ]
@@ -344,6 +347,13 @@ class RetrievalBiz:
                     SourceScore(score.kind, score.value, f"query[{index}]:{score.method}")
                     for score in item.scores
                 )
+        if plan.focused_variants and fused:
+            # 同一分项的首条命中先进入候选，避免融合后只剩对所有分项都泛相关的片段。
+            scores = dict(fused)
+            first_hits = [ranked[0].chunk_id for text, ranked in zip(plan.variants, ranked_lists, strict=True)
+                          if ranked and text in plan.focused_variants]
+            fused = [(chunk_id, scores[chunk_id])
+                     for chunk_id in dict.fromkeys([fused[0][0], *first_hits, *scores])]
         return [RetrievedChunk(cid, score, "rrf", method,
                                [*traces[cid], SourceScore("rrf", score, method)])
                 for cid, score in fused]
