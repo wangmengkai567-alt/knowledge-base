@@ -100,7 +100,7 @@ class ReadOnlyToolsTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_empty_knowledge_result_is_not_dependency_error(self):
         session = await self.executor.create_session(1, [1], False)
-        result = await self.executor.execute(ToolCall("c", "knowledge_base_search", '{"query":"q"}'), session)
+        result = await self.executor.execute(ToolCall("c", "knowledge_base_search", '{"query":"q","gap":"q","based_on":[],"top_k":5}'), session)
         self.assertEqual(result.status, "empty")
         self.assertEqual(result.errors, [])
         self.retrieval.retrieve_many.assert_awaited_once_with("q", (1,), 5)
@@ -125,7 +125,7 @@ class ReadOnlyToolsTest(unittest.IsolatedAsyncioTestCase):
 
         self.retrieval.retrieve_many.side_effect = wait
         session = await self.executor.create_session(1, [1], False, cancelled=cancelled)
-        task = asyncio.create_task(self.executor.execute(ToolCall("c", "knowledge_base_search", '{"query":"q"}'), session))
+        task = asyncio.create_task(self.executor.execute(ToolCall("c", "knowledge_base_search", '{"query":"q","gap":"q","based_on":[],"top_k":5}'), session))
         await started.wait()
         cancelled.set()
         with self.assertRaises(asyncio.CancelledError):

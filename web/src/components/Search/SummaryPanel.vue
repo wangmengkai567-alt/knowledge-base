@@ -52,7 +52,7 @@ const labels: Record<RunStatus, string> = {
 const reasons: Record<string, string> = {
   model_call_limit: '已达到模型调用次数上限', tool_call_limit: '已达到工具调用次数上限',
   token_budget: '本次剩余 Token 额度不足', input_budget: '完整请求已达到输入 Token 上限',
-  knowledge_search_complete: '知识库检索完成', no_new_evidence: '连续查找未获得新资料', evidence_complete: '证据选择完成，准备生成最终回答', evidence_insufficient: '取证结束，说明缺失资料',
+  no_new_evidence: '连续查找未获得新资料', evidence_complete: '已选定回答依据', evidence_insufficient: '取证结束，说明缺失资料',
   evidence_not_requested: '模型未按要求调用取证工具，本次执行已停止',
   usage_unknown: '服务未返回完整用量，本次执行已停止',
   actual_usage_exceeded: '服务报告的实际用量超出执行上限',
@@ -79,11 +79,16 @@ const toolLabels: Record<string, string> = {
 function eventLabel(event: RunEvent): string {
   if (event.kind === 'run_started') return '开始处理问题'
   if (event.kind === 'budget_planned') return '已规划本次执行预算'
-  if (event.kind === 'model_started') return event.data.final ? '正在整理最终回答' : '正在判断下一步'
+  if (event.kind === 'knowledge_review_started') return '第 ' + event.data.call + ' 轮证据审查'
+  if (event.kind === 'knowledge_reviewed') return event.data.decision === 'search' ? '已核对补查缺口'
+    : event.data.decision === 'repeated_call' ? '发现重复补查'
+      : event.data.decision === 'answered' ? '审查完成，依据齐全' : '审查完成，仍缺资料'
+  if (event.kind === 'model_started') return event.data.final ? '正在整理最终回答'
+    : event.data.knowledge_review ? '正在审查知识库证据' : '正在判断下一步'
   if (event.kind === 'evidence_catalog_prepared') return '已整理证据目录'
   if (event.kind === 'evidence_sources_verified') return '已核验证据来源'
   if (event.kind === 'tool_started') return toolLabels[String(event.data.tool)] || '正在读取资料'
-  if (event.kind === 'tool_rejected') return '已拒绝重复工具调用'
+  if (event.kind === 'tool_rejected') return event.data.reason === 'repeated_call' ? '已拒绝重复工具调用' : '剩余额度不足，停止检索'
   if (event.kind === 'web_directory_updated') return '已更新可用网页目录'
   if (event.kind === 'tool_finished' && event.data.selection) return '已选定回答依据'
   if (event.kind === 'tool_finished') return event.data.status === 'empty' ? '本次查找未取得资料' :
@@ -228,6 +233,12 @@ async function copyAnswer() {
             </li>
           </ol>
         </div>
+        <ol v-if="trace.decisions.length" class="review-log" aria-label="证据审查记录">
+          <li v-for="item in trace.decisions" :key="item.call">
+            <span class="review-log__round">第 {{ item.call }} 轮</span>
+            <div><strong>{{ item.title }}</strong><span>{{ item.detail }}</span></div>
+          </li>
+        </ol>
         <p v-if="fullTrace && inspectedStep" class="agent-panel__detail">{{ inspectedStep.detail }}</p>
       </section>
       <details v-if="webDirectory.length" class="web-dir mb-3 text-xs text-ink-500">
@@ -463,6 +474,19 @@ async function copyAnswer() {
   flex-grow: 1;
   padding-inline: 8px;
 }
+.review-log {
+  margin: 8px 0 0;
+  padding: 8px 0 0;
+  border-top: 1px solid rgba(130, 150, 210, 0.2);
+  list-style: none;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.review-log li { display: flex; gap: 12px; padding-block: 3px; }
+.review-log__round { flex-shrink: 0; color: var(--text-3); }
+.review-log div { min-width: 0; overflow-wrap: anywhere; }
+.review-log strong { font-weight: 600; margin-inline-end: 10px; }
+.review-log div span { color: var(--text-3); }
 .agent-panel__actions {
   display: flex;
   align-items: center;

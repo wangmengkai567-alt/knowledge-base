@@ -13,6 +13,7 @@ import structlog
 from internal.biz.answer_rendering import AnswerEvidenceError, render_answer
 from internal.biz.answer_run import AnswerRun, RunEvent, RunLimits
 from internal.biz.answer_stream import AnswerClaimStream, active_answer_delta
+from internal.biz.constants import RAG_QUERY_CHAR_LIMIT
 from internal.biz.entity import ChatResult
 from internal.biz.evidence import EvidenceBindingError, bind_catalog
 from internal.biz.materials import (
@@ -30,7 +31,7 @@ from internal.biz.tool_types import (
     ToolFailure,
     ToolResult,
 )
-from internal.biz.tools import ToolScope
+from internal.biz.tools import ToolScope, plan_initial_knowledge_search
 from internal.biz.web_sources import unseen_web_ranges
 from pkg.errors.base import APIError
 from pkg.errors.diagnostics import unexpected_error_details
@@ -56,7 +57,6 @@ _STOP_DETAILS = {
     "no_new_evidence": "补查没有找到可加入回答的新正文、目录或定位信息。",
     "repeated_call": "检测到重复工具动作，本次停止继续取证。",
     "evidence_complete": "已显式选定足以回答的证据。",
-    "knowledge_search_complete": "已在授权知识库按原问题及其分项检索。逐项依据已读原文作答，缺少依据时指出具体缺项。",
     "evidence_insufficient": "已显式确认所查资料不足以完整回答。",
     "web_read_failed": "某个网页正文读取失败；只能依据已成功取得的资料回答，缺少必要依据时说明无法核实，不得声称读过失败网页或证明其内容不存在。",
 }
@@ -162,7 +162,6 @@ class RAGBiz:
         user_id: int,
         allow_web: bool = False,
         rerank: bool | None = None,
-        initial_search: ToolCall | None = None,
         user_urls: tuple[str, ...] = (),
         cancelled: asyncio.Event | None = None,
         on_event: Callable[[AnswerRun, RunEvent], None] | None = None,
@@ -172,7 +171,7 @@ class RAGBiz:
 
         query 是问题，knowledge_base_ids 固定可检索范围，user_id 用于核对知识库所有权。
         allow_web 控制联网权限；user_urls 仅能在允许联网时登记为本次可读取的网页。
-        initial_search 是入口预先安排的知识库检索动作，仍使用本次工具会话与预算。
+        纯知识库问答统一从程序首查开始，每轮取证后由模型独立审查。
         cancelled 用于外部取消，on_event 接收执行进度。已处理的错误记录在返回的终态中，
         任务自身被取消时仍向上传播取消异常，交由应用服务完成清理与快照保存。
         """
@@ -194,7 +193,7 @@ class RAGBiz:
             knowledge_base_ids=list(run.scope.knowledge_base_ids),
             allow_web=allow_web,
             rerank=rerank,
-            initial_knowledge_search=initial_search is not None,
+            initial_knowledge_search=not allow_web,
             counting=run.counting,
         )
         # 未指定最大输出量时使用配置上限；下方校验请求值不能超过这个上限。
@@ -228,15 +227,17 @@ class RAGBiz:
             run.web_directory, run.web_pages = session.web.entries, session.web.pages
             if run.web_directory:
                 run.emit("web_directory_updated", directory=[asdict(entry) for entry in run.web_directory])
-            # 构建初始提示：此时尚无检索资料，正文只能由随后执行的工具提供。
-            messages = self._prompts.get_template(self._template).build_messages(
-                {
-                    "query": query,
-                    "context": "资料仅来自后续工具结果。",
-                }
-            )
-            if initial_search is None:
+            if allow_web:
+                messages = self._prompts.get_template(self._template).build_messages(
+                    {"query": query, "context": "资料仅来自后续工具结果。"}
+                )
                 messages.append(_coverage_control(query, []))
+                initial_search = None
+            else:
+                if not query.strip() or len(query) > RAG_QUERY_CHAR_LIMIT:
+                    raise ToolError("INVALID_RUN_ARGUMENTS", "知识库问题为空或过长")
+                messages = [{"role": "user", "content": query}]
+                initial_search = plan_initial_knowledge_search(query, top_k)
             await self._loop(run, session, messages, output_tokens, temperature, initial_search, on_answer_chunk)
         except asyncio.CancelledError:
             # 用户取消或外层任务取消都先记为 cancelled，保留已经发生的用量和事件。
@@ -314,7 +315,6 @@ class RAGBiz:
 
     def _budget_plan(
         self, messages: list[dict], session: ToolSession, run: AnswerRun, output_tokens: int,
-        *, planned_stop_reason: str = "",
     ) -> RequestBudgetPlan:
         """根据当前请求上下文，构建下一轮取证和最终回答的预算计划。
 
@@ -322,7 +322,7 @@ class RAGBiz:
         输入按固定模型 tokenizer 与显式请求余量估算，实际用量另行结算。
         本方法只返回计算结果，不发起模型请求，也不修改 run 中的用量或预留记录。
         """
-        stop_reason = run.exploration_stop_reason or planned_stop_reason
+        stop_reason = run.exploration_stop_reason
         return RequestBudgetPlan(
             # 取证请求的输入估算，包含提示消息、历史资料和可用工具定义。
             0 if stop_reason else self._model.estimate(messages, session),
@@ -360,21 +360,24 @@ class RAGBiz:
         seen_matches: set[tuple[str, int, int]] = set()  # 已返回的网页定位范围，用于判断是否获得新信息。
         # 工具取得的资料先暂存；只有随下一次模型请求发出时才加入 run.sources。
         pending_sources: list[AnswerSource | WebSource] = []
-        prepared_final: RequestBudgetPlan | None = None
         no_progress = 0        # 连续没有新增正文、目录或定位结果的工具动作数。
         web_attempted = False  # 开启联网时，允许先尝试网页工具，再因连续空结果停止取证。
+        knowledge_only = not session.scope.allow_web
+        if knowledge_only and run.limits.tool_calls < 2:
+            # 至少要能同时执行程序首查和模型选证。
+            run.finish("budget_exhausted", "tool_call_limit")
+            return
         while run.status == "running":
             self._check_active(run, session)
             usage, limits = run.usage, run.limits
-            plan = prepared_final or self._budget_plan(
-                messages, session, run, output_tokens,
-                planned_stop_reason="knowledge_search_complete" if initial_search is not None else "",
-            )
-            # 程序检索无需为取证模型预留请求额度。
-            if initial_search is not None and (reason := plan.stop_reason(final=True)):
-                run.finish("budget_exhausted", reason)
-                return
-            if initial_search is None and not run.exploration_stop_reason:
+            if knowledge_only and not session.review_limit and not run.exploration_stop_reason:
+                # 最后一次审查只能选证，为它和独立生成保留两次模型调用。
+                if usage.model_calls >= limits.model_calls - 2 and initial_search is None:
+                    session.review_limit = "model_call_limit"
+                elif usage.tool_calls >= limits.tool_calls - 1:
+                    session.review_limit = "tool_call_limit"
+            plan = self._budget_plan(messages, session, run, output_tokens)
+            if not run.exploration_stop_reason:
                 if usage.model_calls >= limits.model_calls - 1:
                     run.stop_exploration("model_call_limit")
                 elif usage.tool_calls >= limits.tool_calls:
@@ -388,8 +391,12 @@ class RAGBiz:
                 if not usage.tool_calls:
                     run.finish("budget_exhausted", run.exploration_stop_reason)
                     return
-                if prepared_final is None:
-                    # 工具探索结束后按最终空间重新装载。程序检索已完成最终装包。
+                if knowledge_only:
+                    # 独立审查和选证不可跳过。finish_research 的结果已按最终预算装好。
+                    if run.evidence_selection is None:
+                        run.finish("budget_exhausted", run.exploration_stop_reason)
+                        return
+                else:
                     _, reason = self._fit_results(
                         [], run, messages, len(messages), session, output_tokens,
                         pending_sources=pending_sources,
@@ -440,6 +447,9 @@ class RAGBiz:
             if not tool_calls:
                 run.finish("model_failed", "evidence_not_requested", "REQUIRED_TOOL_CALL_MISSING")
                 return
+            if knowledge_only and len(tool_calls) > 1:
+                run.finish("model_failed", "invalid_tool_batch", "ONE_REVIEW_ACTION_REQUIRED")
+                return
             if len(tool_calls) > 1 and any(call.name == "finish_research" for call in tool_calls):
                 run.finish("model_failed", "invalid_tool_batch", "FINISH_MUST_BE_ALONE")
                 return
@@ -455,7 +465,7 @@ class RAGBiz:
             start = len(messages)
             for call in tool_calls:
                 messages.append(self._denied(call, "RUN_STOPPED").to_message())
-            if origin == "model":
+            if origin == "model" and not knowledge_only:
                 # 在执行新动作前，先检查占位工具结果是否仍可容纳。
                 prepared_history, reason = self._fit_results([], run, messages, start, session, output_tokens)
                 if prepared_history is None:
@@ -472,11 +482,16 @@ class RAGBiz:
                     run.stop_exploration("tool_call_limit")
                     break
                 try:
-                    key = self._model.executor.call_key(call)
+                    key = self._model.executor.call_key(call, session.scope)
                 except ToolError:
                     key = None  # 无效参数仍交唯一执行入口返回错误，计入次数。
-                if key is not None and key in seen_calls:
-                    run.stop_exploration("repeated_call")
+                if key is not None and key in seen_calls and not session.review_limit:
+                    if knowledge_only:
+                        session.review_limit = "repeated_call"
+                        run.emit("knowledge_reviewed", call=usage.model_calls, call_id=call.id,
+                                 decision="repeated_call")
+                    else:
+                        run.stop_exploration("repeated_call")
                     messages[start + index] = self._denied(call, "REPEATED_CALL").to_message()
                     run.emit(
                         "tool_rejected", call_id=call.id, tool=call.name, reason="repeated_call"
@@ -533,17 +548,25 @@ class RAGBiz:
                             code,
                         )
                         return
+                if result_tool.followup is not None:
+                    run.emit("knowledge_reviewed", call=usage.model_calls, call_id=call.id,
+                             decision="search", **result_tool.followup)
                 if result_tool.selection is not None:
+                    if knowledge_only:
+                        selection = result_tool.selection
+                        run.emit("knowledge_reviewed", call=usage.model_calls, call_id=call.id,
+                                 decision=selection["outcome"], citation_ids=selection["citation_ids"],
+                                 missing=selection["missing"], limit=session.review_limit)
                     run.evidence_selection = result_tool.selection
-                    run.stop_exploration("evidence_complete" if result_tool.selection["outcome"] == "answered" else "evidence_insufficient")
+                    run.stop_exploration(session.review_limit or (
+                        "evidence_complete" if result_tool.selection["outcome"] == "answered" else "evidence_insufficient"
+                    ))
                 batch_results.append(result_tool)
-            if origin == "program":
-                run.stop_exploration("knowledge_search_complete")
             bounded_results, reason = self._fit_results(
                 batch_results, run, messages, start, session, output_tokens,
             )
             if bounded_results is None:
-                if origin == "program":
+                if knowledge_only:
                     run.finish("budget_exhausted", reason)
                     return
                 # 保留已经预留过的未送模占位结果，不增加错误说明挤掉收尾空间。
@@ -568,10 +591,11 @@ class RAGBiz:
                     citation_ids=[source.citation_id for source in bounded.sources],
                     truncated=any(source.truncated for source in bounded.sources),
                 )
-            if origin == "program":
-                prepared_final = self._budget_plan(messages, session, run, output_tokens)
-            if no_progress >= 2 and (not session.scope.allow_web or web_attempted):
-                run.stop_exploration("no_new_evidence")
+            if no_progress >= 2 and not run.exploration_stop_reason:
+                if knowledge_only:
+                    session.review_limit = "no_new_evidence"
+                elif web_attempted:
+                    run.stop_exploration("no_new_evidence")
 
     async def _request_model_action(
         self,
@@ -622,6 +646,9 @@ class RAGBiz:
             run.emit("sources_updated", citation_ids=[s.citation_id for s in run.sources])
             run.emit("evidence_coverage_updated", **evidence_coverage(session.question, run.sources))
         session.delivered_citations = {source.citation_id: source for source in run.sources}
+        if not final and not session.scope.allow_web:
+            run.emit("knowledge_review_started", call=call_number, limit=session.review_limit,
+                     citation_ids=[source.citation_id for source in session.active_sources])
         if final:
             run.sources = list(session.active_sources)
             run.evidence_catalog = catalog
@@ -632,6 +659,7 @@ class RAGBiz:
             "model_started",
             call=usage.model_calls,
             final=final,
+            knowledge_review=not final and not session.scope.allow_web,
             request_mode="strict_answer" if final else "native_tools",
             tool_definition_count=len(prepared.tools),
             tool_choice=None if final else "required",
@@ -773,8 +801,10 @@ class RAGBiz:
             trial = list(messages)
             for i, payload in previous.items():
                 kept = grouped.get(("history", i), [])
-                value = {**payload, "sources": ToolResult("", "", "success", sources=kept).source_values(),
-                         "context_compacted": True}
+                excerpts = ToolResult("", "", "success", sources=kept).source_values()
+                if excerpts == payload["sources"]:
+                    continue
+                value = {**payload, "sources": excerpts, "context_compacted": True}
                 trial[i] = {**messages[i], "content": json.dumps(value, ensure_ascii=False, separators=(",", ":"))}
             for i, item in enumerate(projected):
                 trial[start + i] = item.to_message()
@@ -803,23 +833,24 @@ class RAGBiz:
             return not reason
 
         limited: set[int] = set()
-        reuse_windows = run.exploration_stop_reason == "knowledge_search_complete"
+        reuse_windows = not session.scope.allow_web
         while True:
             if reuse_windows and fits(candidates):
-                # 已由检索工具裁出的原文窗口能完整装入最终请求，直接保留。
+                # 完整保留已裁好的原文，避免重新按原问题排序时丢失多跳线索。
                 packed = candidates
                 break
             _, empty = project([])
             empty_plan = self._budget_plan(empty, session, run, output_tokens)
             reason = empty_plan.stop_reason(final=final_only)
-            if reason and not final_only and not empty_plan.stop_reason(final=True):
+            if reason and session.scope.allow_web and not final_only and not empty_plan.stop_reason(final=True):
                 run.stop_exploration(reason)
                 final_only = True
                 reason = ""
             if reason:
                 return None, reason
             with measure_latency("material_packing"):
-                packed = pack_sources(candidates, fits, query=session.question)
+                topics = [session.question, *(item.followup["query"] for item in results if item.followup)]
+                packed = pack_sources(candidates, fits, query=" ".join(topics))
             present = {owners[source.citation_id][1] for source in packed
                        if owners[source.citation_id][0] == "new"}
             missing = {index for kind, index in owners.values() if kind == "new"} - limited - present
@@ -834,6 +865,10 @@ class RAGBiz:
             limited.update(missing)
             candidates = [source for source in candidates
                           if owners[source.citation_id][0] != "new" or owners[source.citation_id][1] not in limited]
+        if (not session.scope.allow_web and run.evidence_selection is not None
+                and {source.citation_id for source in packed} != set(run.evidence_selection["citation_ids"])):
+            # 不得静默丢掉审查确认的证据，再向生成模型传入与目录不符的选择。
+            return None, "token_budget" if "token_budget" in limit_reasons else "input_budget"
         projected, trial = project(packed)
         plan = self._budget_plan(trial, session, run, output_tokens)
         if reason := plan.stop_reason(final=final_only):

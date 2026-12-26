@@ -174,6 +174,14 @@ def replay(client: httpx.Client, case: dict, ids: dict[str, int], scope: dict, a
         "id": case["id"], **scope, "request": body,
         "run_id": result["run_id"], "status": result["status"], "error_code": result["error_code"],
         "first_search_ms": finished["elapsed_ms"] - started["elapsed_ms"],
+        "elapsed_ms": result["events"][-1]["elapsed_ms"],
+        "model_calls": result["usage"]["model_calls"],
+        "exploration_stop_reason": result["exploration_stop_reason"],
+        "reviews": [event["data"] for event in result["events"] if event["kind"] == "knowledge_reviewed"],
+        "followup_searches": sum(
+            event["kind"] == "tool_started" and event["data"].get("origin") == "model"
+            and event["data"].get("tool") == "knowledge_base_search" for event in result["events"]
+        ),
         "first_search_document_ids": finished["data"].get("retrieval_document_ids", []),
         "first_search_coverage": coverage(case["parts"], first["sources"], ids),
         "final_coverage": coverage(case["parts"], result["sources"], ids),

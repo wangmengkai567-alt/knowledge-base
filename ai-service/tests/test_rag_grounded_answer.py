@@ -148,9 +148,21 @@ def research_setup(actions, answer, *, contents=("启动顺序：先加载配置
     return biz, llm, executor, retrieval, sessions
 
 
+def followup(query, *, gap="核实启动步骤", based_on=(), call_id="more"):
+    args = {"query": query, "gap": gap, "based_on": list(based_on), "top_k": 5}
+    return replace(action(), tool_calls=[ToolCall(call_id, "knowledge_base_search", json.dumps(args))])
+
+
+def review(ids, *, missing=()):
+    args = {"outcome": "insufficient" if missing else "answered", "citation_ids": ids, "missing": list(missing)}
+    return replace(action(), tool_calls=[ToolCall("done", "finish_research", json.dumps(args))])
+
+
 class BoundedRunTest(unittest.IsolatedAsyncioTestCase):
+    """联网模式由模型决定第一次工具调用，所有工具和模型均为离线替身。"""
+
     async def query(self, biz, **kwargs):
-        return await biz.query(query="启动顺序？", knowledge_base_ids=[1], user_id=1, **kwargs)
+        return await biz.query(query="启动顺序？", knowledge_base_ids=[1], user_id=1, allow_web=True, **kwargs)
 
     async def test_exploration_requires_tools_and_final_generation_has_no_tools(self):
         biz, llm, _, _, _ = research_setup(
@@ -171,16 +183,6 @@ class BoundedRunTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["sources"][0]["content"], material.content)
         self.assertNotIn("segments", payload["sources"][0])
         self.assertNotIn("retrieval_hits", payload["sources"][0])
-
-    async def test_model_receives_explicit_current_web_permission(self):
-        biz, llm, _, _, _ = research_setup(
-            [action(query="启动顺序"), finish_action("insufficient", [])],
-            grounded_answer("insufficient", missing=["启动依据"]), contents=(),
-        )
-        run = await self.query(biz)
-        self.assertEqual(run.status, "insufficient")
-        self.assertTrue(all("本次禁止联网" in messages[0]["content"] for messages, _ in llm.calls))
-        self.assertIn("本次禁止联网", llm.generate_answer.await_args.args[0][0]["content"])
 
     async def test_nonempty_material_can_still_be_insufficient_without_forced_retry(self):
         biz, llm, executor, retrieval, _ = research_setup(
@@ -278,7 +280,7 @@ class BoundedRunTest(unittest.IsolatedAsyncioTestCase):
             return replace(response, content=json.dumps(payload, ensure_ascii=False))
 
         llm.generate_answer.side_effect = select_matching_evidence
-        run = await biz.query(query="memory_limit?", knowledge_base_ids=[1], user_id=1)
+        run = await biz.query(query="memory_limit?", knowledge_base_ids=[1], user_id=1, allow_web=True)
         self.assertEqual(run.status, "completed")
         self.assertTrue(run.sources[0].truncated)
         fragment = next(entry for entry in run.evidence_catalog if "memory_limit 512MB" in entry.content)
@@ -300,7 +302,7 @@ class BoundedRunTest(unittest.IsolatedAsyncioTestCase):
                 "text": "内存限制为512MB。", "evidence_ids": ["E1"], "code_evidence_id": None,
             }]), contents=(content,),
         )
-        run = await biz.query(query="memory_limit?", knowledge_base_ids=[1], user_id=1)
+        run = await biz.query(query="memory_limit?", knowledge_base_ids=[1], user_id=1, allow_web=True)
         self.assertEqual(run.status, "completed")
         self.assertEqual(run.exploration_stop_reason, "evidence_complete")
         self.assertEqual(retrieval.retrieve_many.await_count, 2)
@@ -315,7 +317,7 @@ class BoundedRunTest(unittest.IsolatedAsyncioTestCase):
         biz, llm, _, _, _ = research_setup(
             [action(query="代码")], grounded_answer("insufficient", missing=["代码原文"]), contents=(content,),
         )
-        run = await biz.query(query="代码", knowledge_base_ids=[1], user_id=1)
+        run = await biz.query(query="代码", knowledge_base_ids=[1], user_id=1, allow_web=True)
         self.assertEqual(run.error_code, "TOOL_RESULT_TOO_LARGE")
         self.assertIn("代码块", run.tool_results[0].errors[0].message)
         self.assertEqual(run.usage.model_calls, 1)
@@ -408,22 +410,6 @@ class BoundedRunTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(blocked.errors[0].code, "RUN_STOPPED")
                 retrieval.retrieve_many.assert_awaited_once()
                 self.assertEqual(run.usage.model_calls, 2)
-
-    async def test_no_new_evidence_closes_research_without_finish_tool(self):
-        biz, llm, executor, retrieval, sessions = research_setup(
-            [action(query="启动顺序"), action("c2", "后续启动步骤")],
-            grounded_answer("insufficient", missing=["启动顺序的原文依据"]), contents=(),
-        )
-        run = await self.query(biz)
-        self.assertEqual(run.status, "insufficient")
-        self.assertEqual(run.exploration_stop_reason, "no_new_evidence")
-        self.assertIsNone(run.evidence_selection)
-        self.assertTrue(sessions[0].finished)
-        self.assertEqual([call.args[0].name for call in executor.execute.await_args_list],
-                         ["knowledge_base_search", "knowledge_base_search"])
-        self.assertEqual(retrieval.retrieve_many.await_count, 2)
-        self.assertEqual(run.usage.model_calls, 3)
-        llm.generate_answer.assert_awaited_once()
 
     async def test_finish_research_requires_prior_evidence_action(self):
         biz, llm, _, retrieval, sessions = research_setup(
@@ -567,7 +553,7 @@ class BoundedRunTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_input_over_budget_does_not_start_model(self):
         biz, llm, executor, _, _ = research_setup([], grounded_answer("insufficient", missing=["启动依据"]))
-        run = await biz.query(query="甲" * 16000, knowledge_base_ids=[1], user_id=1)
+        run = await biz.query(query="甲" * 16000, knowledge_base_ids=[1], user_id=1, allow_web=True)
         self.assertEqual(run.status, "budget_exhausted")
         self.assertEqual(llm.calls, [])
         executor.execute.assert_not_awaited()
@@ -646,7 +632,7 @@ class BoundedRunTest(unittest.IsolatedAsyncioTestCase):
                 patch("internal.server.http.logger") as log,
                 patch("internal.service.rag.structlog.get_logger"),
             ):
-                response = await route.endpoint(1, RAGQueryRequest(query="启动顺序"), request)
+                response = await route.endpoint(1, RAGQueryRequest(query="启动顺序", allow_web=True), request)
                 frames = [frame async for frame in response.body_iterator]
             self.assertEqual(frames[-1], "data: [DONE]\n\n")
             payload = json.loads(frames[-2].removeprefix("data: "))
@@ -679,7 +665,7 @@ class BoundedRunTest(unittest.IsolatedAsyncioTestCase):
     async def assert_saved_stream(self, biz, status):
         with tempfile.TemporaryDirectory() as folder:
             service = RAGService(biz, LocalAnswerRunStore(Path(folder)))
-            events = [e async for e in service.query_stream(query="启动顺序？", knowledge_base_ids=[1], user_id=1)]
+            events = [e async for e in service.query_stream(query="启动顺序？", knowledge_base_ids=[1], user_id=1, allow_web=True)]
             result = events[-1]
             self.assertEqual(result["status"], status)
             self.assertEqual(result["answer_contract_version"], 4)
@@ -706,6 +692,202 @@ class BoundedRunTest(unittest.IsolatedAsyncioTestCase):
         executor._materials = SimpleNamespace()
         with patch("internal.biz.rag.logger"):
             await self.assert_saved_stream(biz, "internal_error")
+
+
+class KnowledgeReviewTest(unittest.IsolatedAsyncioTestCase):
+    async def query(self, biz):
+        return await biz.query("启动顺序？", [1], user_id=1)
+
+    async def test_direct_answer_uses_one_review_and_one_generation(self):
+        biz, llm, executor, retrieval, _ = research_setup(
+            [review([1])], grounded_answer("answered", claims=[
+                {"text": "先加载配置。", "evidence_ids": ["E1"], "code_evidence_id": None},
+            ]), contents=("先加载配置。", "无关资料。"),
+        )
+        run = await self.query(biz)
+        self.assertEqual((run.status, run.exploration_stop_reason), ("completed", "evidence_complete"))
+        self.assertEqual([entry.phase for entry in run.usage.calls], ["exploration", "final"])
+        retrieval.retrieve_many.assert_awaited_once_with("启动顺序？", (1,), 5, prioritize_parts=True)
+        self.assertEqual([call.args[0].name for call in executor.execute.await_args_list],
+                         ["knowledge_base_search", "finish_research"])
+        messages = llm.calls[0][0]
+        self.assertIn("本次禁止联网", messages[0]["content"])
+        self.assertEqual([tool["function"]["name"] for tool in llm.tools[0]],
+                         ["knowledge_base_search", "finish_research"])
+        self.assertEqual(len(json.loads(messages[-1]["content"])["sources"]), 2)
+        self.assertIn("本次禁止联网", run.final_request[0]["content"])
+        self.assertNotIn("无关资料", str(run.final_request))
+        self.assertEqual([source.citation_id for source in run.sources], [1])
+        llm.generate_answer.assert_awaited_once()
+
+    async def test_query_and_sse_use_first_result_to_find_second_document_and_save_review(self):
+        question = "蓝桥项目使用的预案要求多久切换？"
+        for stream in (False, True):
+            with self.subTest(stream=stream), tempfile.TemporaryDirectory() as folder:
+                biz, llm, _, retrieval, _ = research_setup(
+                    [followup("R17 切换时限", gap="预案规定的时限", based_on=[1]), review([1, 2])],
+                    grounded_answer("answered", claims=[
+                        {"text": "蓝桥按 R17 预案在 45 秒内切换。", "evidence_ids": ["E1", "E2"],
+                         "code_evidence_id": None},
+                    ]), contents=("蓝桥采用 R17 预案。", "R17 要求 45 秒内切换。"),
+                )
+                first, second = retrieval.retrieve_many.return_value
+                retrieval.retrieve_many.side_effect = [[first], [second]]
+                server = HTTPServer(None, None, None, None,
+                                    rag_service=RAGService(biz, LocalAnswerRunStore(Path(folder))),
+                                    knowledge_base_service=SimpleNamespace(get_knowledge_base=AsyncMock()))
+                suffix = "/query/stream" if stream else "/query"
+                route = next(r for r in server._rag_router().routes if r.path.endswith(suffix))
+                request = Request({"type": "http", "state": {"user_id": 1}})
+                response = await route.endpoint(1, RAGQueryRequest(query=question, top_k=1), request)
+                if stream:
+                    frames = [frame async for frame in response.body_iterator]
+                    self.assertEqual(frames[-1], "data: [DONE]\n\n")
+                    packets = [json.loads(frame.removeprefix("data: ")) for frame in frames[:-1]]
+                    result = packets[-1]
+                    self.assertEqual(result.pop("type"), "result")
+                    self.assertEqual([p["data"]["decision"] for p in packets if p.get("kind") == "knowledge_reviewed"],
+                                     ["search", "answered"])
+                else:
+                    result = response.model_dump(mode="json")
+                snapshot = json.loads(next(Path(folder).glob("user-1/*.json")).read_text(encoding="utf-8"))
+                self.assertEqual(snapshot["result"], result)
+                self.assertEqual(result["status"], "completed")
+                self.assertEqual(result["usage"]["model_calls"], 3)
+                self.assertEqual(snapshot["answer_claims"][0]["citation_ids"], [1, 2])
+                self.assertEqual([c.args for c in retrieval.retrieve_many.await_args_list],
+                                 [(question, (1,), 1), ("R17 切换时限", (1,), 1)])
+                self.assertTrue(all(c.kwargs["rerank"] is False for c in retrieval.retrieve_many.await_args_list))
+                self.assertNotIn("45 秒", str(llm.calls[0][0]))
+                self.assertIn("45 秒", str(llm.calls[1][0]))
+                reviews = [e["data"] for e in result["events"] if e["kind"] == "knowledge_reviewed"]
+                self.assertEqual((reviews[0]["based_on"], reviews[0]["gap"]), ([1], "预案规定的时限"))
+                self.assertEqual(reviews[1]["citation_ids"], [1, 2])
+                self.assertEqual([r["phase"] for r in snapshot["model_requests"]],
+                                 ["exploration", "exploration", "final"])
+
+    async def test_no_new_evidence_requires_a_closing_review(self):
+        biz, llm, executor, retrieval, sessions = research_setup(
+            [followup("后续启动步骤"), review([], missing=["启动顺序的原文依据"])],
+            grounded_answer("insufficient", missing=["启动顺序的原文依据"]), contents=(),
+        )
+        run = await self.query(biz)
+        self.assertEqual((run.status, run.exploration_stop_reason), ("insufficient", "no_new_evidence"))
+        self.assertEqual(run.evidence_selection["missing"], ["启动顺序的原文依据"])
+        self.assertTrue(sessions[0].finished)
+        self.assertEqual([call.args[0].name for call in executor.execute.await_args_list],
+                         ["knowledge_base_search", "knowledge_base_search", "finish_research"])
+        self.assertEqual(retrieval.retrieve_many.await_count, 2)
+        self.assertEqual([tool["function"]["name"] for tool in llm.tools[-1]], ["finish_research"])
+        self.assertEqual(run.usage.model_calls, 3)
+        llm.generate_answer.assert_awaited_once()
+
+    async def test_repeated_search_never_executes_twice(self):
+        biz, llm, _, retrieval, _ = research_setup(
+            [followup(" 请问启动顺序 "), review([1], missing=["启动时间"])],
+            grounded_answer("insufficient", missing=["启动时间"]),
+        )
+        run = await self.query(biz)
+        self.assertEqual((run.status, run.exploration_stop_reason), ("insufficient", "repeated_call"))
+        retrieval.retrieve_many.assert_awaited_once()
+        self.assertEqual([t["function"]["name"] for t in llm.tools[-1]], ["finish_research"])
+
+    async def test_limited_budget_cannot_bypass_review(self):
+        for limits in (RunLimits(tool_calls=1), RunLimits(total_tokens=3000)):
+            with self.subTest(limits=limits):
+                biz, llm, _, _, _ = research_setup([], grounded_answer("answered"), limits=limits)
+                run = await self.query(biz)
+                self.assertEqual(run.status, "budget_exhausted")
+                self.assertEqual(run.usage.model_calls, 0)
+                llm.generate_answer.assert_not_awaited()
+        for limits in (RunLimits(model_calls=2), RunLimits(tool_calls=2)):
+            with self.subTest(limits=limits):
+                biz, llm, _, _, _ = research_setup(
+                    [review([], missing=["启动步骤"])], grounded_answer("insufficient", missing=["启动步骤"]),
+                    limits=limits, contents=(),
+                )
+                run = await self.query(biz)
+                self.assertEqual((run.status, run.usage.model_calls), ("budget_exhausted", 2))
+                self.assertEqual([t["function"]["name"] for t in llm.tools[0]], ["finish_research"])
+                self.assertEqual(run.usage.final_reserved_tokens, 0)
+
+    async def test_search_requires_valid_leads_and_may_not_use_web_or_select_foreign_evidence(self):
+        web = replace(action(), tool_calls=[ToolCall("web", "web_search", '{"query":"public"}')])
+        for attempt, error in ((followup("另一个问题", based_on=[99]), "EVIDENCE_SELECTION_INVALID"),
+                               (review([99]), "EVIDENCE_SELECTION_INVALID"), (web, "WEB_DISABLED"),
+                               (review([1], missing=[" "]), "INVALID_TOOL_ARGUMENTS")):
+            with self.subTest(error=error):
+                biz, llm, _, retrieval, _ = research_setup([attempt], grounded_answer("answered"))
+                run = await self.query(biz)
+                self.assertEqual((run.status, run.error_code), ("tool_failed", error))
+                retrieval.retrieve_many.assert_awaited_once()
+                llm.generate_answer.assert_not_awaited()
+
+    async def test_unchanged_passages_are_not_new_evidence_and_partial_answer_keeps_its_source(self):
+        missing = ["连接存储的超时时间"]
+        biz, llm, _, retrieval, _ = research_setup(
+            [followup("存储连接超时", based_on=[1]),
+             followup("数据库超时配置", based_on=[1], call_id="last"), review([1], missing=missing)],
+            grounded_answer("insufficient", claims=[
+                {"text": "先加载配置。", "evidence_ids": ["E1"], "code_evidence_id": None},
+            ], missing=missing),
+        )
+        run = await self.query(biz)
+        self.assertEqual((run.status, run.exploration_stop_reason), ("insufficient", "no_new_evidence"))
+        self.assertEqual(retrieval.retrieve_many.await_count, 3)
+        self.assertEqual([t["function"]["name"] for t in llm.tools[-1]], ["finish_research"])
+        self.assertEqual([e.data["citation_ids"] for e in run.events if e.kind == "materials_prepared"],
+                         [[1], [], [], []])
+        self.assertEqual(json.loads(run.final_request[-1]["content"])["selection"]["missing"], missing)
+        self.assertIn("先加载配置", run.answer)
+        self.assertIn(missing[0], run.answer)
+
+    async def test_four_distinct_hops_reserve_last_review_and_generation(self):
+        actions = [followup(f"预案 R{i} 的后续流程", based_on=[i], call_id=f"hop{i}") for i in range(1, 5)]
+        biz, llm, _, retrieval, _ = research_setup(
+            [*actions, review([5])],
+            grounded_answer("answered", claims=[
+                {"text": "切换时限为 45 秒。", "evidence_ids": ["E1"], "code_evidence_id": None},
+            ]),
+            contents=("使用预案 R1。", "R1 见 R2。", "R2 见 R3。", "R3 见 R4。", "R4 切换时限为 45 秒。"),
+        )
+        retrieval.retrieve_many.side_effect = [[hit] for hit in retrieval.retrieve_many.return_value]
+        run = await biz.query("切换时限是多少？", [1], user_id=1)
+        self.assertEqual((run.status, run.usage.model_calls, run.usage.tool_calls), ("completed", 6, 6))
+        self.assertEqual(retrieval.retrieve_many.await_count, 5)
+        self.assertEqual([t["function"]["name"] for t in llm.tools[-1]], ["finish_research"])
+        self.assertEqual([s.citation_id for s in run.sources], [5])
+        self.assertEqual(run.evidence_catalog[0].citation_id, 5)
+        self.assertEqual(run.usage.final_reserved_tokens, 0)
+
+    async def test_cannot_search_during_last_review(self):
+        biz, llm, _, retrieval, _ = research_setup(
+            [followup("存储连接超时")], grounded_answer("answered"), limits=RunLimits(model_calls=2),
+        )
+        run = await self.query(biz)
+        self.assertEqual((run.status, run.error_code), ("tool_failed", "REVIEW_ONLY"))
+        retrieval.retrieve_many.assert_awaited_once()
+        llm.generate_answer.assert_not_awaited()
+
+    async def test_local_answer_must_match_review_and_cite_selected_evidence(self):
+        for decision, evidence, code in ((review([1], missing=["时限"]), "E1", "EVIDENCE_SELECTION_MISMATCH"),
+                                         (review([1]), "E2", "INVALID_EVIDENCE_ID")):
+            with self.subTest(code=code):
+                biz, _, _, _, _ = research_setup(
+                    [decision], grounded_answer("answered", claims=[
+                        {"text": "先加载配置。", "evidence_ids": [evidence], "code_evidence_id": None},
+                    ]), contents=("先加载配置。", "无关条目。"),
+                )
+                run = await self.query(biz)
+                self.assertEqual((run.status, run.error_code, run.answer), ("invalid_answer", code, ""))
+
+    async def test_revoked_access_blocks_followup(self):
+        biz, llm, executor, retrieval, _ = research_setup([followup("详情", based_on=[1])], grounded_answer("answered"))
+        executor._kb_repo.get_by_id.side_effect = [SimpleNamespace(owner_id=n) for n in (1, 1, 2)]
+        run = await self.query(biz)
+        self.assertEqual((run.status, run.error_code), ("tool_failed", "KNOWLEDGE_BASE_FORBIDDEN"))
+        retrieval.retrieve_many.assert_awaited_once()
+        llm.generate_answer.assert_not_awaited()
 
 
 if __name__ == "__main__":

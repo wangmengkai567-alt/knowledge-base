@@ -17,6 +17,12 @@ interface ToolTrace {
   sentCount?: number
 }
 
+interface KnowledgeReview {
+  call: number
+  started: RunEvent
+  decision?: RunEvent
+}
+
 interface TraceOptions {
   loading: boolean
   resultLabel: string
@@ -60,6 +66,7 @@ function lookupDetail(call: ToolTrace, interrupted: boolean, followup: boolean):
 export function buildAgentTrace(events: readonly RunEvent[], options: TraceOptions) {
   const calls = new Map<string, ToolTrace>()
   const sent = new Set<number>()
+  const reviews: KnowledgeReview[] = []
   let selectedCount: number | undefined
   let answerStarted: RunEvent | undefined
   let checking: RunEvent | undefined
@@ -67,7 +74,12 @@ export function buildAgentTrace(events: readonly RunEvent[], options: TraceOptio
 
   for (const event of events) {
     const id = event.data.call_id
-    if (event.kind === 'tool_started' && typeof id === 'string') {
+    if (event.kind === 'knowledge_review_started') {
+      reviews.push({ call: Number(event.data.call), started: event })
+    } else if (event.kind === 'knowledge_reviewed') {
+      const review = reviews.find(item => item.call === event.data.call)
+      if (review) review.decision = event
+    } else if (event.kind === 'tool_started' && typeof id === 'string') {
       calls.set(id, { started: event })
     } else if (event.kind === 'tool_finished' && typeof id === 'string') {
       const call = calls.get(id)
@@ -99,7 +111,10 @@ export function buildAgentTrace(events: readonly RunEvent[], options: TraceOptio
   }
   const lookups = [...calls.values()].filter(call => call.started.data.tool !== 'finish_research')
   const [first, ...followups] = lookups
-  const lookupActive = inProgress && !answerStarted
+  const latestReview = reviews[reviews.length - 1]
+  const reviewing = latestReview && !latestReview.decision
+    && latestReview.started.sequence > (lookups[lookups.length - 1]?.started.sequence ?? 0)
+  const lookupActive = inProgress && !answerStarted && !reviewing
   const lookupStatus = (group: ToolTrace[], active: boolean): TraceStatus => {
     if (active) return 'current'
     return group.some(call => toolFailed(call) || (!inProgress && !call.finished)) ? 'failed' : 'done'
@@ -136,6 +151,21 @@ export function buildAgentTrace(events: readonly RunEvent[], options: TraceOptio
     })
   }
 
+  if (latestReview) {
+    const decision = latestReview.decision?.data.decision
+    const detail = decision === 'answered' ? '已选定依据'
+      : decision === 'repeated_call' ? '重复补查已拦截'
+      : decision === 'insufficient' ? '仍缺资料'
+        : reviewing ? (inProgress ? '正在核对' : '审查中断') : '需要补查'
+    phases.push({
+      key: 'review',
+      label: '证据审查 ×' + reviews.length,
+      detail,
+      elapsedMs: (latestReview.decision ?? latestReview.started).elapsed_ms,
+      status: reviewing ? (inProgress ? 'current' : 'failed') : 'done',
+    })
+  }
+
   if (answerStarted) {
     const used = selectedCount ?? options.sourceCount
     const detail = inProgress
@@ -160,5 +190,30 @@ export function buildAgentTrace(events: readonly RunEvent[], options: TraceOptio
       status: options.failed ? 'failed' : 'done',
     })
   }
-  return { calls, phases }
+  const decisions = reviews.flatMap(({ call, decision }) => {
+    if (!decision) return []
+    const data = decision.data
+    if (data.decision === 'repeated_call') {
+      return [{ call, title: '重复补查已拦截', detail: '未再次执行检索' }]
+    }
+    if (data.decision === 'search') {
+      const leads = citationIds(data.based_on)
+      const lookup = calls.get(String(data.call_id))
+      const count = lookup?.sentCount
+      const detail = [
+        leads.length ? '线索来源 ' + leads.join('、') : '',
+        '检索「' + data.query + '」',
+        count === undefined ? '' : count ? '新增 ' + count + ' 份依据' : '未新增依据',
+      ]
+      return [{ call, title: '补查 · ' + data.gap, detail: detail.filter(Boolean).join(' · ') }]
+    }
+    const ids = citationIds(data.citation_ids)
+    const missing = Array.isArray(data.missing) ? data.missing : []
+    return [{
+      call,
+      title: missing.length ? '仍缺 · ' + missing.join('、') : '证据齐全',
+      detail: ids.length ? '选定来源 ' + ids.join('、') : '未选定可引用的资料',
+    }]
+  })
+  return { calls, phases, decisions }
 }

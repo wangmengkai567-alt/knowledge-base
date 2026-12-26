@@ -25,7 +25,14 @@ from pydantic import (
 from internal.biz.constants import KNOWLEDGE_SEARCH_SUBQUERY_CHAR_LIMIT, RAG_QUERY_CHAR_LIMIT
 from internal.biz.materials import AnswerSource, MaterialProcessor, WebSource, pack_sources
 from internal.biz.run_timing import measure_latency
-from internal.biz.tool_types import ToolCall, ToolError, ToolFailure, ToolResult, WebDiagnostic
+from internal.biz.tool_types import (
+    MissingTopic,
+    ToolCall,
+    ToolError,
+    ToolFailure,
+    ToolResult,
+    WebDiagnostic,
+)
 from internal.biz.web_access import normalize_public_url, validate_public_url
 from internal.biz.web_sources import WebRegistry
 from pkg.errors.base import APIError
@@ -72,11 +79,9 @@ class InitialKnowledgeSearchCall(ToolCall):
     """只由程序创建，模型生成的工具调用仍受检索子问题的限制。"""
 
 
-def plan_initial_knowledge_search(query: str, top_k: int, *, allow_web: bool) -> ToolCall | None:
-    """仅知识库问答预先安排一次搜索，长问题保留完整原文。"""
+def plan_initial_knowledge_search(query: str, top_k: int) -> InitialKnowledgeSearchCall:
+    """按完整原问题首查，保留分项检索的上下文。"""
     text = query.strip()
-    if allow_web or not 0 < len(text) <= RAG_QUERY_CHAR_LIMIT:
-        return None
     arguments = InitialKnowledgeSearchArguments(query=text, top_k=top_k)
     return InitialKnowledgeSearchCall(
         "call_program_initial_knowledge_search", "knowledge_base_search", arguments.model_dump_json(),
@@ -124,6 +129,29 @@ class FinishArguments(ToolArguments):
         return self
 
 
+class FollowupArguments(KnowledgeSearchArguments):
+    """只允许模型提出证据缺口和查库参数，库范围由会话固定。"""
+
+    top_k: int = Field(ge=1, le=10)
+    gap: MissingTopic = Field(description="尚缺的具体事实，单行短语，不写推理过程")
+    based_on: list[Annotated[int, Field(gt=0)]] = Field(
+        max_length=6, description="用于构造本次查询的已读 citation_id，没有线索时填空数组",
+    )
+
+
+class ReviewFinishArguments(FinishArguments):
+    missing: list[MissingTopic] = Field(max_length=5, description="缺失主题，完整作答时为空数组")
+
+    @model_validator(mode="after")
+    def check_gaps(self) -> ReviewFinishArguments:
+        if bool(self.missing) != (self.outcome == "insufficient") or any(not gap.strip() for gap in self.missing):
+            raise ValueError("insufficient requires concrete missing topics")
+        return self
+
+
+_KNOWLEDGE_ARGUMENTS = {"knowledge_base_search": FollowupArguments, "finish_research": ReviewFinishArguments}
+
+
 # 工具名与参数模型的固定对应表：用于校验调用，也用于生成给模型的工具定义。
 # 新增工具还需同步 definitions 的暴露条件、call_key 的去重规则和 _execute 的执行分支。
 _ARGUMENTS = {
@@ -139,18 +167,19 @@ _DESCRIPTIONS = {
     "web_search": "用一个最多 120 字符的 query 搜索。完整 directory 供选择，摘要不是网页正文。",
     "web_read": "通过 directory 中的 source_id 读取正文；首次抓取后固定使用本次快照。start/max_tokens 可定位其他片段，返回原文字符范围。不能填写网址。",
     "web_find": "在已读取快照中查找 pattern，仅返回最多 10 个命中的 source_id、字符位置、短预览和 in_code；不是引用证据。选择相关命中后用 web_read 的 start/max_tokens 读取小段正文；不发网络请求。",
-    "finish_research": "证据齐备或已确认资料不足时单独调用，提交实际已送模的 citation_ids 和 outcome。answered 必须有证据，可使用搜索摘要；用户明确要求读取网页时须先实际读取，不能把摘要当作已读正文。该动作结束取证，随后独立生成答案，不再探索。",
+    "finish_research": "证据齐备或已确认资料不足时单独调用，提交实际已送模的 citation_ids 和 outcome。answered 必须有证据。该动作结束取证，随后独立生成答案。",
 }
 
 
-def _parse_arguments(call: ToolCall) -> ToolArguments:
+def _parse_arguments(call: ToolCall, scope: ToolScope) -> ToolArguments:
     """Schema 与执行共用参数模型；错误只含位置、类型和长度，不回显参数原文。"""
-    schema = InitialKnowledgeSearchArguments if isinstance(call, InitialKnowledgeSearchCall) else _ARGUMENTS[call.name]
+    schemas = _ARGUMENTS if scope.allow_web else _KNOWLEDGE_ARGUMENTS
+    schema = InitialKnowledgeSearchArguments if isinstance(call, InitialKnowledgeSearchCall) else schemas[call.name]
     try:
         return schema.model_validate_json(call.arguments)
     except ValidationError as exc:
         details = []
-        fields = {"query", "top_k", "max_results", "source_id", "start", "max_tokens", "pattern", "outcome", "citation_ids"}
+        fields = schema.model_fields
         for error in exc.errors(include_url=False, include_input=True)[:4]:
             location = ".".join(str(part + 1) if isinstance(part, int) else
                                 part if part in fields else "extra_field" for part in error["loc"])
@@ -185,6 +214,7 @@ class ToolSession:
     delivered_citations: dict = field(default_factory=dict)
     evidence_actions: int = 0
     finished: bool = False
+    review_limit: str = ""  # 纯知识库收尾审查时只能提交证据选择。
     search_top_k: int = 10
     rerank: bool | None = None
     question: str = ""
@@ -325,16 +355,19 @@ class ReadOnlyToolExecutor:
         await run_scoped(validate, session, self._timeout)
 
     @staticmethod
-    def call_key(call: ToolCall) -> str:
+    def call_key(call: ToolCall, scope: ToolScope) -> str:
         """按工具类型规范化参数，生成识别重复动作的字符串键。
 
         搜索按去除多余空白并转小写的查询去重。知识库查询同时去掉礼貌前缀和全角问号。
         网页读取按来源编号、字符起点和窗口大小区分；查找按来源编号与查找文本区分。
         结束取证时对引用编号去重、排序，再与 outcome 一起生成键。
         """
-        if call.name not in _ARGUMENTS or (len(call.arguments) > 8192 and not isinstance(call, InitialKnowledgeSearchCall)):
+        schemas = _ARGUMENTS if scope.allow_web else _KNOWLEDGE_ARGUMENTS
+        if call.name not in schemas or (
+            len(call.arguments) > 8192 and not isinstance(call, InitialKnowledgeSearchCall)
+        ):
             raise ToolError("INVALID_TOOL_ARGUMENTS", "工具名称或参数无效")
-        args = _parse_arguments(call)
+        args = _parse_arguments(call, scope)
         if isinstance(args, (KnowledgeSearchArguments, WebSearchArguments)):
             value = " ".join(args.query.casefold().split())
             if isinstance(args, KnowledgeSearchArguments):
@@ -348,13 +381,17 @@ class ReadOnlyToolExecutor:
             value = [args.outcome, sorted(set(args.citation_ids))]
         return json.dumps([call.name, value], ensure_ascii=False)
 
-    def definitions(self, scope: ToolScope) -> list[dict]:
+    def definitions(self, session: ToolSession) -> list[dict]:
         """按服务器固定权限返回模型可调用的工具 JSON Schema；禁止联网时不暴露网页工具。"""
+        scope = session.scope
+        schemas = _ARGUMENTS if scope.allow_web else _KNOWLEDGE_ARGUMENTS
         names = ["knowledge_base_search"] if scope.knowledge_base_ids else []
         if scope.allow_web:
             names.extend(("web_search", "web_read", "web_find"))
         if names:
             names.append("finish_research")
+        if session.review_limit:
+            names = ["finish_research"]
         return [
             {
                 "type": "function",
@@ -362,7 +399,7 @@ class ReadOnlyToolExecutor:
                     "name": name,
                     "strict": True,
                     "description": _DESCRIPTIONS[name],
-                    "parameters": _ARGUMENTS[name].model_json_schema(),
+                    "parameters": schemas[name].model_json_schema(),
                 },
             }
             for name in names
@@ -372,7 +409,8 @@ class ReadOnlyToolExecutor:
         """执行工具并裁剪到 token/字节限额；结果可发送后再更新取证次数或结束标记。"""
         result = await self._collect_result(call, session)
         try:
-            self._bound_result(result, query=session.question)
+            # 多跳线索可能只存在于补查问题里，优先保留与当前缺口相关的句子。
+            self._bound_result(result, query=result.followup["query"] if result.followup else session.question)
         except ToolError as exc:
             result = ToolResult(call.id, call.name, "error", errors=[*result.errors, ToolFailure(exc.code, exc.message)],
                                 diagnostics=result.diagnostics, budget_diagnostics=result.budget_diagnostics,
@@ -453,7 +491,13 @@ class ReadOnlyToolExecutor:
             raise ToolError("UNKNOWN_TOOL", "不允许调用此工具")
         if call.name.startswith("web_") and not session.scope.allow_web:
             raise ToolError("WEB_DISABLED", "本次提问未开启联网")
-        arguments = _parse_arguments(call)
+        if session.review_limit and call.name != "finish_research":
+            raise ToolError("REVIEW_ONLY", "本轮只能提交证据选择")
+        arguments = _parse_arguments(call, session.scope)
+        if isinstance(arguments, FollowupArguments) and (
+            not arguments.gap.strip() or not set(arguments.based_on).issubset(session.delivered_citations)
+        ):
+            raise ToolError("EVIDENCE_SELECTION_INVALID", "补查须注明缺项，线索只能来自已送模资料")
         # 每次调用重新核验所有权，避免长问答沿用已经失效的访问权限。
         await self._authorize(session.scope)
         # 知识库搜索：只检索会话已授权的知识库，结果经原文核对和邻块整理后返回。
@@ -474,6 +518,7 @@ class ReadOnlyToolExecutor:
                 "success" if sources else "empty",
                 sources=sources,
                 retrieval_document_ids=[hit.document_id for hit in hits],
+                followup=arguments.model_dump(exclude={"top_k"}) if isinstance(arguments, FollowupArguments) else None,
             )
         # 网页搜索：将结果网址登记为本次目录，并将搜索摘要与目录编号关联。
         elif isinstance(arguments, WebSearchArguments):
@@ -543,7 +588,8 @@ class ReadOnlyToolExecutor:
                 raise ToolError("EVIDENCE_SELECTION_INVALID", "必须先取证，且只能选择实际已送模的引用编号")
             result = ToolResult(
                 call.id, call.name, "success",
-                selection={"outcome": arguments.outcome, "citation_ids": sorted(ids)},
+                selection={"outcome": arguments.outcome, "citation_ids": sorted(ids),
+                           **({"missing": arguments.missing} if isinstance(arguments, ReviewFinishArguments) else {})},
             )
         result.status = (
             ("partial" if result.sources else "error")

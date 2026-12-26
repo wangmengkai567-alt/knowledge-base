@@ -145,6 +145,7 @@ class ToolResult:
     directory: list[WebEntry] = field(default_factory=list)
     matches: list[WebMatch] = field(default_factory=list)
     selection: dict | None = None
+    followup: dict | None = None  # 经校验的补查目标和线索，供原文裁剪和审查记录使用。
     # 程序记录的工具裁剪原因、实际 token/字节数和保留的原文范围，不作为网页正文证据。
     budget_diagnostics: list[dict] = field(default_factory=list)
     retrieval_document_ids: list[int] | None = None
